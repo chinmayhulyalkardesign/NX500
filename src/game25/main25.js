@@ -2,11 +2,11 @@ import {
   Engine, Scene, Color3, Color4, Vector3, FreeCamera, Quaternion,
   HemisphericLight, DirectionalLight, ShadowGenerator,
   MeshBuilder, StandardMaterial, SceneLoader,
-  SSAO2RenderingPipeline, DefaultRenderingPipeline,
   ParticleSystem, DynamicTexture, Sound,
 } from '@babylonjs/core';
 import '@babylonjs/loaders/glTF';
-import { buildLevel, LEG_CREEKS, LEG_PUNE, LEG_GHATS, LEG_VALLEY, LEG_KAAS, LEG_FULL } from './level.js';
+import { LEG_CREEKS, LEG_PUNE, LEG_GHATS, LEG_VALLEY, LEG_KAAS, LEG_FULL } from './level.js';
+import { buildLevel } from './world.js';
 
 // ---------- leg selection ----------
 // resolved before any Babylon object is constructed, since the whole scene is built once at
@@ -44,62 +44,65 @@ const STALL_GRACE = 0.6;       // seconds under STALL_SPEED before it counts as 
 
 // ---------- engine / scene ----------
 // MOBILE = touch-first device → gets on-screen controls and a lighter render tier.
-// Desktop is untouched (full shadows + SSAO + native resolution).
+// Both tiers share the same look: shading is baked into the world, so nothing relies on
+// post-processing and edges get the canvas's own multisampling.
 const MOBILE = window.matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window
   || new URLSearchParams(location.search).has('touch');   // ?touch=1 forces the touch layer (testing / manual preference)
 const canvas = document.getElementById('c');
 const engine = new Engine(canvas, true, { audioEngine: true });
-// cap effective resolution on phones (high-DPI screens are the biggest GPU cost)
-if (MOBILE) engine.setHardwareScalingLevel(Math.max(1, (window.devicePixelRatio || 1) / 1.4));
+// render at the screen's real pixel density, capped where extra pixels stop being visible
+engine.setHardwareScalingLevel(1 / Math.min(window.devicePixelRatio || 1, MOBILE ? 1.5 : 2));
 const scene = new Scene(engine);
 scene.useRightHandedSystem = true;
 scene.clearColor = Color4.FromColor3(WORLD_BG, 1);
 scene.fogMode = Scene.FOGMODE_LINEAR;
-scene.fogStart = CURRENT_LEG.fog.start;
-scene.fogEnd = CURRENT_LEG.fog.end;
-scene.fogColor = WORLD_BG;
+scene.fogColor = WORLD_BG.clone();   // distance and tint are set per place, every frame
 
 const camera = new FreeCamera('cam', new Vector3(-180, 3, 10), scene);
 camera.fov = 47 * Math.PI / 180;
-camera.maxZ = 500;
+camera.maxZ = 1800;
 
-new HemisphericLight('hemi', new Vector3(0, 1, 0), scene).intensity = 0.75;
-const sun = new DirectionalLight('sun', new Vector3(-18, -40, -26).normalize(), scene);
-sun.position = new Vector3(18, 40, 26);
-sun.intensity = 1.35;
+// Light levels are balanced so sunlit ground lands just under pure white: overexposing it is
+// what used to flatten every surface into the same blank sheet.
+const hemi = new HemisphericLight('hemi', new Vector3(0, 1, 0), scene);
+hemi.intensity = 1; hemi.diffuse = new Color3(0.60, 0.61, 0.63); hemi.groundColor = new Color3(0.36, 0.37, 0.40); hemi.specular = Color3.Black();
+const SUN_DIR = new Vector3(-0.62, -0.72, -0.42).normalize();
+const sun = new DirectionalLight('sun', SUN_DIR, scene);
+sun.intensity = 0.54;
 const shadows = new ShadowGenerator(MOBILE ? 1024 : 2048, sun);
 shadows.usePercentageCloserFiltering = true;
-shadows.filteringQuality = MOBILE ? ShadowGenerator.QUALITY_LOW : ShadowGenerator.QUALITY_MEDIUM;
-shadows.bias = 0.0008;
+shadows.filteringQuality = MOBILE ? ShadowGenerator.QUALITY_LOW : ShadowGenerator.QUALITY_HIGH;
+shadows.bias = 0.002;
 shadows.normalBias = 0.03;
-shadows.darkness = 0.28;
-sun.shadowMinZ = 1;
-sun.shadowMaxZ = 70;
+shadows.darkness = 0.05;
+// the shadow map covers a fixed window that travels with the bike, instead of being
+// stretched over the whole leg, so shadows have crisp edges
+sun.autoUpdateExtends = false; sun.autoCalcShadowZBounds = false;
+const SHADOW_HALF = MOBILE ? 26 : 34;
+sun.orthoLeft = -SHADOW_HALF; sun.orthoRight = SHADOW_HALF; sun.orthoBottom = -SHADOW_HALF; sun.orthoTop = SHADOW_HALF;
+sun.shadowMinZ = 1; sun.shadowMaxZ = 170;
 
-// ---------- gradient sky backdrop (fog-independent horizon) ----------
+// ---------- sky: a soft gradient with a pale sun, always centred on the camera ----------
+const sky = MeshBuilder.CreatePlane('sky', { width: 3400, height: 900, sideOrientation: 2 }, scene);
 {
-  const skyTex = new DynamicTexture('sky', { width: 8, height: 256 }, scene, false);
+  const skyTex = new DynamicTexture('sky', { width: 1024, height: 512 }, scene, false);
   const c = skyTex.getContext();
-  const grad = c.createLinearGradient(0, 0, 0, 256);
-  grad.addColorStop(0.0, '#d6dbe0'); grad.addColorStop(0.62, '#e7e9ec'); grad.addColorStop(1.0, '#f0ece6');
-  c.fillStyle = grad; c.fillRect(0, 0, 8, 256); skyTex.update();
-  const sky = MeshBuilder.CreatePlane('sky', { width: 1800, height: 560 }, scene);
-  sky.position.set(0, 55, -280);
+  const grad = c.createLinearGradient(0, 0, 0, 512);
+  grad.addColorStop(0.0, '#b9bdc3'); grad.addColorStop(0.26, '#d0d3d7'); grad.addColorStop(0.42, '#ecedee'); grad.addColorStop(0.52, '#f4f4f4'); grad.addColorStop(1.0, '#f1f1f1');
+  c.fillStyle = grad; c.fillRect(0, 0, 1024, 512);
+  const halo = c.createRadialGradient(560, 170, 0, 560, 170, 90);
+  halo.addColorStop(0, 'rgba(255,255,255,0.75)'); halo.addColorStop(1, 'rgba(255,255,255,0)');
+  c.fillStyle = halo; c.fillRect(0, 0, 1024, 512);
+  c.fillStyle = '#ffffff'; c.beginPath(); c.ellipse(560, 170, 7, 13.2, 0, 0, 7); c.fill();
+  skyTex.update();
   const skyMat = new StandardMaterial('skyMat', scene);
-  skyMat.emissiveTexture = skyTex; skyMat.disableLighting = true; skyMat.fogEnabled = false;
-  sky.material = skyMat; sky.isPickable = false;
+  skyMat.emissiveTexture = skyTex; skyMat.disableLighting = true; skyMat.fogEnabled = false; skyMat.specularColor = Color3.Black(); skyMat.diffuseColor = Color3.Black();
+  sky.material = skyMat; sky.isPickable = false; sky.applyFog = false;
 }
 
 // ---------- build the leg ----------
-const L = buildLevel(scene, shadows, CURRENT_LEG);
-const { profile, slopeAt, surfaceAt, waterAt, startX, finishX, spin, waterfallTexture } = L;
-
-// SSAO + FXAA are desktop-only — on phones they cost too much for too little at this palette
-if (!MOBILE) {
-  new SSAO2RenderingPipeline('ssao', scene, { ssaoRatio: 0.75, blurRatio: 1 }, [camera]);
-  const pipeline = new DefaultRenderingPipeline('default', false, scene, [camera]);
-  pipeline.fxaaEnabled = true;
-}
+const L = buildLevel(scene, shadows, CURRENT_LEG, { mobile: MOBILE });
+const { profile, slopeAt, surfaceAt, waterAt, startX, finishX } = L;
 
 // ---------- bike model ----------
 const bikeMats = {
@@ -369,7 +372,7 @@ function showFlash(text, ms, color) {
 // "SPACE" prompt shown as you approach the gap lip
 const jumpPrompt = document.createElement('div');
 jumpPrompt.style.cssText = 'position:fixed;left:50%;top:24%;transform:translateX(-50%);font-family:monospace;font-size:22px;font-weight:700;letter-spacing:0.15em;color:#ff2e2e;z-index:6;pointer-events:none;opacity:0;transition:opacity 0.12s;';
-jumpPrompt.textContent = '▲ SPACE ▲';
+jumpPrompt.textContent = MOBILE ? '▲ JUMP ▲' : '▲ SPACE ▲';
 document.body.appendChild(jumpPrompt);
 const gapZones = L.waterZones.filter((w) => w.type === 'gap');
 
@@ -379,7 +382,7 @@ pulseStyle.textContent = '@keyframes nxpulse{0%,100%{opacity:0.45;transform:tran
 document.head.appendChild(pulseStyle);
 const throttlePrompt = document.createElement('div');
 throttlePrompt.style.cssText = 'position:fixed;left:50%;top:63%;transform:translateX(-50%);font-family:monospace;font-weight:700;letter-spacing:0.14em;text-align:center;z-index:6;pointer-events:none;opacity:0;';
-throttlePrompt.innerHTML = '<div style="font-size:34px">▲ W ▲</div><div style="font-size:14px;letter-spacing:0.26em;margin-top:4px">THROTTLE</div>';
+throttlePrompt.innerHTML = `<div style="font-size:34px">▲ ${MOBILE ? 'GAS' : 'W'} ▲</div>${MOBILE ? '' : '<div style="font-size:14px;letter-spacing:0.26em;margin-top:4px">THROTTLE</div>'}`;
 document.body.appendChild(throttlePrompt);
 
 // big 3-2-1-GO start countdown
@@ -509,15 +512,19 @@ function updateMission(dt) {
   hud.time.textContent = fmt(timeLeft);
   hud.time.style.color = raceState === 'timeup' ? '#ff2e2e' : low ? '#ff2e2e' : '#17181a';
   hud.time.style.opacity = low && !ended ? (0.55 + 0.45 * Math.abs(Math.sin(elapsed * 6))) : '1';
-  hud.dist.textContent = raceState === 'stage' && !started ? 'go on W' : `elapsed ${elapsed.toFixed(1)}s`;
+  hud.dist.textContent = raceState === 'stage' && !started ? (MOBILE ? 'hit the gas' : 'go on W') : `elapsed ${elapsed.toFixed(1)}s`;
   hud.speed.textContent = `${Math.round(bike.v * 3.6)} km/h`;
   const sname = Object.entries(surfNames).find(([, s]) => s === surfaceAt(bike.x))?.[0];
-  hud.state.textContent = raceState === 'stage' ? 'get ready' : (bike.grounded ? (waterAt(bike.x) ? 'water' : (sname || 'road')) : 'air');
+  hud.state.textContent = raceState === 'stage' ? 'get ready' : (bike.grounded ? (waterAt(bike.x) ? 'water' : (sname || 'road').replace('_', ' ')) : 'air');
 }
 import { SURFACES } from './level.js';
 const surfNames = SURFACES;
 
 // ---------- camera (Trials-style) ----------
+// framed a little wider and flatter than a pure Trials camera, so the horizon sits about 40%
+// down the screen and the landscape gets the top of the frame
+const chasePose = (s01) => ({ dist: 11 + s01 * 3, height: 2.7 + s01 * 0.5, look: 2.3 + s01 * 2.8, fov: 47 + s01 * 5 });
+const AIM_Y = 1.55;
 const camPos = new Vector3(startX - 0.5, 3, 10);
 let camRoll = 0, camFocusY = profile(startX);
 function updateCamera(dt) {
@@ -527,17 +534,18 @@ function updateCamera(dt) {
     // control hands over (and later when W is pressed) there is no camera jump whatsoever.
     const p = Math.min(1, Math.max(0, (ROLLIN_T - countT) / ROLLIN_T));   // 0 at "3" → 1 at GO
     const e = p * p * (3 - 2 * p);
-    // rest pose == the racing chase pose at CREEP speed (s01 = CREEP/32) so the handoff is exact
-    const dist = 20 - (20 - 9.74375) * e;        // 20 (far) → 9.744 (chase rest)
-    const height = 6 - (6 - 2.34063) * e;        // 6 (high) → 2.341
-    const lookAhead = 4 - (4 - 2.01125) * e;     // 4 (look toward the incoming gantry) → 2.011
+    // rest pose == the racing chase pose at CREEP speed, so the handoff is exact
+    const rest = chasePose(CREEP / 32);
+    const dist = 24 - (24 - rest.dist) * e;
+    const height = 7.5 - (7.5 - rest.height) * e;
+    const lookAhead = 4 - (4 - rest.look) * e;     // 4 (look toward the incoming gantry)
     const gy = profile(renderX);
     camFocusY = gy; camRoll = 0;
     camPos.copyFromFloats(renderX - 0.5, gy + height, dist);   // direct track (no lag) — keeps camPos in sync for 'stage'
     camera.position.copyFrom(camPos);
-    camera.setTarget(new Vector3(renderX + lookAhead, gy + 0.9, 0));
+    camera.setTarget(new Vector3(renderX + lookAhead, gy + AIM_Y, 0));
     camera.rotation.z = 0;
-    camera.fov = (50 - (50 - 47.40625) * e) * Math.PI / 180;   // slightly wider vista → 47.41 rest
+    camera.fov = (50 - (50 - rest.fov) * e) * Math.PI / 180;   // slightly wider vista → 47.41 rest
     return;
   }
   if (raceState === 'finish') {
@@ -545,12 +553,12 @@ function updateCamera(dt) {
     const t = Math.min(1, finishT / 4.6), e = t * t * (3 - 2 * t);
     const gy = Math.max(renderY, profile(renderX));
     camFocusY += (gy - camFocusY) * Math.min(1, dt * 4);
-    const dist = 9.5 + 23 * e, height = 2.3 + 7 * e, lead = 2 + 10 * e;
+    const dist = 11 + 23 * e, height = 2.7 + 7 * e, lead = 2 + 10 * e;
     camPos.x += ((renderX - 2) - camPos.x) * (1 - Math.exp(-dt * 7));    // tight — bike stays in frame
     camPos.y += ((camFocusY + height) - camPos.y) * (1 - Math.exp(-dt * 3));
     camPos.z += (dist - camPos.z) * (1 - Math.exp(-dt * 3));
     camera.position.copyFrom(camPos);
-    camera.setTarget(new Vector3(renderX + lead, camFocusY + 1, 0));
+    camera.setTarget(new Vector3(renderX + lead, camFocusY + AIM_Y, 0));
     camera.rotation.z = 0;
     camera.fov = (47 + 7 * e) * Math.PI / 180;
     return;
@@ -560,20 +568,26 @@ function updateCamera(dt) {
   // (anchor === renderX the instant it crosses, so nothing jumps when W is pressed).
   const anchorX = raceState === 'stage' ? Math.max(startX, renderX) : renderX;
   const s01 = Math.min(1, bike.v / 32);
-  const dist = 9.5 + s01 * 3, height = 2.3 + s01 * 0.5;
+  const { dist, height, look: lookAhead, fov } = chasePose(s01);
   const focusTarget = Math.max(renderY, profile(anchorX));
   camFocusY += (focusTarget - camFocusY) * Math.min(1, dt * 6);
   camPos.copyFrom(Vector3.Lerp(camPos, new Vector3(anchorX - 0.5, camFocusY + height, dist), 1 - Math.exp(-dt * 6)));
   camera.position.copyFrom(camPos);
-  const lookAhead = 1.8 + s01 * 2.6;
-  camera.setTarget(new Vector3(anchorX + lookAhead, camFocusY + 0.9, 0));
+  camera.setTarget(new Vector3(anchorX + lookAhead, camFocusY + AIM_Y, 0));
   const airRoll = bike.grounded ? 0 : Math.max(-0.13, Math.min(0.13, -bike.vy * 0.008));
   camRoll += ((-bike.pitch * 0.16 + airRoll) - camRoll) * (1 - Math.exp(-dt * 3.5));
   camera.rotation.z = camRoll;
-  camera.fov = (47 + s01 * 5) * Math.PI / 180;
+  camera.fov = fov * Math.PI / 180;
 }
 
-scene.onBeforeRenderObservable.add(() => sun.position.set(renderX + 18, 40, 26));
+scene.onBeforeRenderObservable.add(() => {
+  // move the shadow window in whole steps so shadow edges don't crawl as it travels
+  const sx = Math.round((renderX + 6) / 2) * 2, sy = Math.round(L.groundLine(renderX) / 2) * 2;
+  sun.position.set(sx - SUN_DIR.x * 80, sy - SUN_DIR.y * 80, -8 - SUN_DIR.z * 80);
+  sky.position.set(camera.position.x, camera.position.y + 10, camera.position.z - 640);
+  const a = L.atmosphereAt(renderX);
+  scene.fogStart = a.fogStart; scene.fogEnd = a.fogEnd; scene.fogColor.copyFromFloats(...a.haze);
+});
 
 // ---------- loop ----------
 const NO_INPUT = { throttle: false, brake: true, left: false, right: false };
@@ -615,8 +629,7 @@ function frame(dt) {
     renderX = rX; renderY = rY;
     syncModel(rX, rY, rP, rB, rW);
   }
-  for (const h of spin) h.rotation.z += dt * 0.55;
-  if (waterfallTexture) waterfallTexture.vOffset = (waterfallTexture.vOffset + dt * 1.4) % 1;
+  L.update(dt, renderX);
   updateAudio(bike.v, bike.grounded, raceState !== 'timeup' && !resultShown);
   const surf = surfaceAt(bike.x);
   const loose = surf.bump > 0.02 || surf.drag > 1 || surf.grip < 0.75 ? 1 : 0.25;
@@ -730,7 +743,7 @@ if (MOBILE) {
   const pad = document.createElement('div');
   pad.id = 'touch';
   pad.innerHTML =
-    `<div class="btn lg go" id="tThrottle">W<br>GAS</div>
+    `<div class="btn lg go" id="tThrottle">GAS</div>
      <div class="btn lg" id="tJump">JUMP</div>
      <div class="btn" id="tRestart"><span>&#8635;</span></div>`;
   document.body.appendChild(pad);

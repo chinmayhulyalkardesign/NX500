@@ -1,0 +1,601 @@
+// The landscape. The ride line comes from computeLevel() and is never altered here: this file
+// only decides what the player sees around it.
+//
+// Art rule: a near-white world built from value (light/dark), with only a hairline warm/cool
+// tint per place. Red belongs to the bike, hazards, checkpoints and the finish.
+import {
+  Color3, Vector3, MeshBuilder, StandardMaterial, TransformNode, DynamicTexture, Texture,
+} from '@babylonjs/core';
+import { computeLevel } from './level.js';
+import { Geo, mulberry32, noise, fbm, ss, lerp, clamp01 } from './geo.js';
+
+// ---------- the five places ----------
+// back/front: how far the land rises behind / falls away before the road. wall: height of the
+// rock cutting. ridge: skyline height per depth layer. Counts are per 100 m of track.
+const BIOMES = {
+  // dry Deccan tableland: flat-topped trap hills, a hill fort, thorn trees, pylons
+  pune: { tint: [1.0, 0.985, 0.95], ground: 0.90, rock: 0.62, leaf: 0.55, fog: [60, 330], back: 2.5, front: 2.2, relief: 2.4, wall: 0, terrace: 0, lake: 0,
+    ridge: [11, 21, 27, 33], shape: 'mesa', acacia: 9, tree: 1, palm: 0, bamboo: 0, rocks: 12, bush: 14, grass: 60, huts: 0.9, temple: 0.35, turbines: 0, parapet: 0, falls: 0, mist: 0.15 },
+  // Tamhini: road cut into the cliff, painted parapet stones, forest, waterfalls, cloud
+  ghats: { tint: [0.965, 0.985, 1.0], ground: 0.86, rock: 0.56, leaf: 0.42, fog: [24, 170], back: 4, front: 9, relief: 5, wall: 6, terrace: 0, lake: 0,
+    ridge: [20, 38, 56, 74], shape: 'ghat', acacia: 0, tree: 30, palm: 0, bamboo: 3, rocks: 9, bush: 34, grass: 60, huts: 0, temple: 0, turbines: 0, parapet: 1, falls: 1.1, mist: 1 },
+  // Mulshi: reservoir below the road, paddy terraces, bamboo, wooded hills
+  valley: { tint: [0.97, 1.0, 0.965], ground: 0.86, rock: 0.56, leaf: 0.46, fog: [45, 260], back: 1.5, front: 4, relief: 2.2, wall: 0, terrace: 1, lake: 1,
+    ridge: [17, 31, 43, 52], shape: 'hill', acacia: 0, tree: 17, palm: 3, bamboo: 9, rocks: 7, bush: 26, grass: 90, huts: 1.2, temple: 0.2, turbines: 0, parapet: 0, falls: 0, mist: 0.6 },
+  // Kaas: bare laterite tableland in flower, wind farm, plateaus falling away below eye level
+  kaas: { tint: [1.0, 0.975, 0.955], ground: 0.88, rock: 0.58, leaf: 0.56, fog: [70, 360], back: 0.6, front: 7, relief: 1.3, wall: 0, terrace: 0, lake: 0,
+    ridge: [5, 13, 22, 28], shape: 'mesa', acacia: 1.5, tree: 1, palm: 0, bamboo: 0, rocks: 24, bush: 5, grass: 330, huts: 0, temple: 0, turbines: 1.3, parapet: 0, falls: 0, mist: 0.35 },
+  // Konkan: coconut palms, backwater opening to the sea, boats, jetties, low headlands
+  creeks: { tint: [0.985, 0.995, 1.0], ground: 0.91, rock: 0.60, leaf: 0.45, fog: [70, 380], back: 0.6, front: 1.8, relief: 1.2, wall: 0, terrace: 0, lake: 1,
+    ridge: [0, 9, 15, 19], shape: 'head', acacia: 0, tree: 3, palm: 20, bamboo: 0, rocks: 9, bush: 16, grass: 60, huts: 2.2, temple: 0.3, turbines: 0, parapet: 0, falls: 0, mist: 0.1 },
+};
+const NUM = ['ground', 'rock', 'leaf', 'back', 'front', 'relief', 'wall', 'terrace', 'lake', 'mist'];
+
+// road surfaces have to be readable at speed: each gets its own value AND its own pattern
+const ROAD = { tarmac: 0.60, wet_tarmac: 0.43, gravel: 0.76, broken: 0.64, sand: 0.95, mud: 0.34, wood: 0.70, water: 0.50 };
+const ROAD_W = 2.7;      // half width
+const APRON = 210;       // scenery carries on past both ends for the roll-in and the ride-off
+const BLEND = 26;        // metres over which one place becomes the next (full run)
+
+export function buildLevel(scene, shadows, leg, { mobile = false } = {}) {
+  const L = computeLevel(leg);
+  const { startX, finishX, profile, surfNameAt, waterZones, checkpoints, marks, biomes } = L;
+  const rng = mulberry32(2025);
+  const X0 = startX - APRON, X1 = finishX + APRON;
+  const detail = mobile ? 0.55 : 1;
+
+  // ---------- materials ----------
+  const flat = (name, color, spec = 0) => {
+    const m = new StandardMaterial(name, scene);
+    m.diffuseColor = color; m.specularColor = new Color3(spec, spec, spec);
+    return m;
+  };
+  const RED = Color3.FromHexString('#ff2e2e');
+  const redMat = flat('red', RED); redMat.emissiveColor = RED.scale(0.25);
+  const blackMat = flat('black', Color3.FromHexString('#17181a'));
+  const landMat = flat('land', Color3.White()); landMat.backFaceCulling = false;
+  const unlit = (name) => {
+    const m = new StandardMaterial(name, scene);
+    m.disableLighting = true; m.emissiveColor = Color3.White(); m.specularColor = Color3.Black(); m.backFaceCulling = false;
+    return m;
+  };
+
+  // ---------- place lookup ----------
+  const biomeIx = (x) => { let i = 0; while (i < biomes.length - 1 && x >= biomes[i + 1].x0) i++; return i; };
+  const idAt = (x) => biomes[biomeIx(x)].id;
+  // [previous, next, blend] around each border
+  const mixAt = (x) => {
+    const i = biomeIx(x), here = BIOMES[biomes[i].id];
+    if (i > 0 && x < biomes[i].x0 + BLEND) return [BIOMES[biomes[i - 1].id], here, 0.5 + 0.5 * ss(x, biomes[i].x0, biomes[i].x0 + BLEND)];
+    if (i < biomes.length - 1 && x > biomes[i + 1].x0 - BLEND) return [here, BIOMES[biomes[i + 1].id], 0.5 * ss(x, biomes[i + 1].x0 - BLEND, biomes[i + 1].x0)];
+    return [here, here, 0];
+  };
+  const paramCache = new Map();
+  const at = (x) => {
+    const k = Math.round(x * 2);
+    let r = paramCache.get(k);
+    if (!r) {
+      const [a, b, t] = mixAt(x); r = {};
+      for (const n of NUM) r[n] = lerp(a[n], b[n], t);
+      r.tint = a.tint.map((v, i) => lerp(v, b.tint[i], t));
+      paramCache.set(k, r);
+    }
+    return r;
+  };
+  const grey = (v, tint) => [v * tint[0], v * tint[1], v * tint[2]];
+
+  // ---------- ground shape ----------
+  // the ride line without its holes, smoothed: what the wider land follows
+  const rideY = (x) => { const w = waterZones.find((z) => x >= z.x0 && x <= z.x1); return w ? w.surfaceY : profile(x); };
+  const SN = Math.ceil(X1 - X0) + 1;
+  let S = Float32Array.from({ length: SN }, (_, i) => rideY(X0 + i));
+  const boxBlur = (src, r) => src.map((_, i) => { let s = 0, n = 0; for (let k = Math.max(0, i - r); k <= Math.min(src.length - 1, i + r); k++) { s += src[k]; n++; } return s / n; });
+  S = boxBlur(boxBlur(S, 9), 9);
+  const SW = boxBlur(boxBlur(S, 60), 60);
+  const sample = (arr, x) => { const f = Math.min(SN - 1.001, Math.max(0, x - X0)), i = Math.floor(f); return lerp(arr[i], arr[i + 1], f - i); };
+
+  // under a bridge the land opens into the gorge while the deck stays level
+  const under = (x) => {
+    for (const b of marks.bridges) {
+      if (!b.gorge || x < b.x0 || x > b.x1) continue;
+      const g0 = waterZones.find((w) => w.type === 'gap' && Math.abs(w.x1 - b.x0) < 1), g1 = waterZones.find((w) => w.type === 'gap' && Math.abs(w.x0 - b.x1) < 1);
+      const t = (x - b.x0) / (b.x1 - b.x0);
+      return b.y - b.gorge * ((g0 ? 1 - t : 0) + (g1 ? t : 0)) - 0.25;
+    }
+    return profile(x);
+  };
+
+  // still water has to be level, so each lakeside place gets one height for its whole shore
+  const lakes = [];
+  biomes.forEach((b, i) => {
+    if (!BIOMES[b.id].lake) return;
+    const a = i ? b.x0 : X0, z = i < biomes.length - 1 ? biomes[i + 1].x0 : X1;
+    let y = Infinity;
+    for (let x = a; x < z; x += 1) y = Math.min(y, sample(S, x) - 1.1);
+    for (const w of waterZones) if (w.x0 >= a && w.x1 <= z) y = Math.min(y, w.waterY);
+    lakes.push({ x0: a, x1: z, y, sea: b.id === 'creeks' });
+  });
+  const lakeAt = (x) => lakes.find((l) => x >= l.x0 - BLEND && x <= l.x1 + BLEND);
+
+  // creeks wind away from the road instead of running dead straight
+  for (const w of waterZones) {
+    w.mid = (w.x0 + w.x1) / 2; w.half = (w.x1 - w.x0) / 2; w.seed = w.mid * 0.37;
+    w.soft = marks.bridges.some((b) => b.gorge && (Math.abs(b.x1 - w.x0) < 1 || Math.abs(b.x0 - w.x1) < 1)) ? 12 : 3.5;
+  }
+  const meander = (w, z) => { const a = Math.max(0, Math.abs(z) - 4); return Math.sin(a * 0.075 + w.seed) * Math.min(13, a * 0.42) - Math.sin(w.seed) * Math.min(13, a * 0.42) * 0.6; };
+  const riverY = (w, z) => {
+    if (z > 0) return w.waterY - at(w.mid).front * 0.8 * ss(z, 5, 16);
+    const lk = lakeAt(w.mid); return lk ? lerp(w.waterY, lk.y, ss(-z, 9, 21)) : w.waterY;
+  };
+  const inChannel = (x, z, pad = 0) => waterZones.some((w) => Math.abs(x - w.mid - meander(w, z)) < w.half + w.soft + pad);
+
+  // where the ghat road is cut into rock; between cuttings the land drops and the view opens
+  const cutting = (x) => ss(noise(x * 0.028 + 5), 0.46, 0.60);
+  const land = (x, z) => {
+    const az = Math.abs(z), B = at(x), s = sample(S, x), n = fbm(x * 0.032 + 40, z * 0.05 + 11) - 0.42;
+    let far;
+    if (z < 0) {
+      far = s + B.back * ss(az, 7, 46) + n * B.relief * 2 * ss(az, 6, 30);
+      if (B.wall) far -= 15 * ss(az, 11, 34) * (1 - cutting(x)) * Math.min(1, B.wall / 6);
+      if (B.wall) far += B.wall * ss(az, 4.9, 7.4) * cutting(x) * (0.75 + 0.5 * noise(x * 0.35, z * 0.3));
+      if (B.terrace > 0.4 && az > 8) far = lerp(far, s - Math.floor((az - 8) / 3.4) * 0.75, B.terrace * (1 - ss(az, 19, 24)));
+      if (B.lake) { const lk = lakeAt(x); if (lk) far = lerp(far, lk.y - 1.6, ss(az + (noise(x * 0.045) - 0.5) * 9, 16, 25) * B.lake); }
+    } else far = s - B.front * ss(z, 3.9, 15) + n * 1.4 * ss(z, 5, 12);
+    let y = lerp(under(x), far, z < 0 ? ss(az, 3.3, 8) : ss(az, 3.2, 6.5));
+    for (const w of waterZones) {
+      const d = Math.abs(x - w.mid - meander(w, z)) - w.half - az * 0.05;
+      if (d > w.soft) continue;
+      y = lerp(y, Math.min(y, riverY(w, z) - 0.8), (1 - ss(d, -1.5, w.soft)) * ss(az, 3, 5));
+    }
+    return y;
+  };
+
+  // ---------- chunked meshes: the camera only ever draws the few it can see ----------
+  const CH = 48, chunks = new Map();
+  const chunk = (x) => {
+    const k = Math.floor((x - X0) / CH);
+    if (!chunks.has(k)) chunks.set(k, { land: new Geo(rng), road: new Geo(rng), props: new Geo(rng) });
+    return chunks.get(k);
+  };
+
+  // terrain: big calm facets, tight ones only where creek banks and gorges need them
+  const xs = [];
+  for (let x = X0; x < X1;) {
+    xs.push(x);
+    const tight = waterZones.some((w) => x > w.x0 - w.soft - 4 && x < w.x1 + w.soft + 3);
+    x = Math.round((x + (tight ? 0.5 : 2)) * 2) / 2;
+  }
+  xs.push(X1);
+  const zBack = [-2.1, -2.9, -3.7, -4.9, -6.1, -7.4, -9.2, -11.4, -14.8, -18.2, -21.6, -25, -30, -37, -46, -58, -74, -92];
+  const zFront = [2.1, 2.9, 3.7, 5, 6.6, 9, 12, 17, 25, 38];
+  for (const rows of [zBack, zFront]) {
+    let prev = null;
+    xs.forEach((x, i) => {
+      const col = rows.map((z, j) => {
+        const free = j > 4 && !(at(x).terrace > 0.4 && z < 0 && z > -24) ? 1 : 0;   // inner rows stay put so they meet the road
+        const step = Math.min(1, (xs[i + 1] ?? x) - x);
+        const jx = free * (noise(x * 3.1, z * 2.3) - 0.5) * step * 1.3, jz = free * (noise(x * 2.7 + 50, z * 1.9) - 0.5) * Math.min(3, Math.abs(z) * 0.16);
+        return [x + jx, land(x + jx, z + jz) - (j === 0 ? 0.3 : j === 1 ? 0.06 : 0), z + jz];   // tucked under the road edge
+      });
+      if (prev) {
+        const g = chunk(prev[0][0]).land, B = at(x);
+        for (let j = 0; j < rows.length - 1; j++) {
+          const face = (a, b, c) => {
+            const e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], e2 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+            const nx = e1[1] * e2[2] - e1[2] * e2[1], ny = e1[2] * e2[0] - e1[0] * e2[2], nz = e1[0] * e2[1] - e1[1] * e2[0];
+            const steep = 1 - Math.abs(ny) / (Math.hypot(nx, ny, nz) || 1);
+            let v = lerp(B.ground, B.rock, ss(steep, 0.16, 0.5));              // steep faces show rock
+            v *= 0.955 + 0.09 * noise(a[0] * 0.09, a[2] * 0.12 + 30);
+            if (j < 3) v *= 0.93;                                              // worn verge grounds the road
+            g.tri(a, b, c, g.jit(grey(v, B.tint), 0.02));
+          };
+          if ((i + j) % 2) { face(prev[j], col[j], col[j + 1]); face(prev[j], col[j + 1], prev[j + 1]); } else { face(prev[j], col[j], prev[j + 1]); face(col[j], col[j + 1], prev[j + 1]); }
+        }
+      }
+      prev = col;
+    });
+  }
+
+  // ---------- road ----------
+  const surfAt = (x) => (x < startX || x > finishX ? 'tarmac' : surfNameAt(x));
+  // patch lying on the road, following its slope
+  const decal = (g, x0, x1, z0, z1, v, tint, lift = 0.022) => {
+    const n = Math.max(1, Math.ceil((x1 - x0) / 0.5));
+    for (let i = 0; i < n; i++) {
+      const a = lerp(x0, x1, i / n), b = lerp(x0, x1, (i + 1) / n), ya = profile(a) + lift, yb = profile(b) + lift;
+      g.quad([a, ya, z0], [b, yb, z0], [b, yb, z1], [a, ya, z1], grey(v, tint));
+    }
+  };
+  // rounded puddle / pothole
+  const splat = (g, x, z, rx, rz, v, tint, lift = 0.024) => {
+    const n = 9, o = rng() * 6, P = [];
+    for (let i = 0; i < n; i++) { const a = (i / n) * 6.283 + o, k = 0.78 + rng() * 0.4, px = x + Math.cos(a) * rx * k; P.push([px, profile(px) + lift, Math.max(-ROAD_W, Math.min(ROAD_W, z + Math.sin(a) * rz * k))]); }
+    const c = [x, profile(x) + lift, z];
+    for (let i = 0; i < n; i++) g.tri(c, P[i], P[(i + 1) % n], grey(v, tint));
+  };
+  for (let x = X0; x < X1; x += 0.5) {
+    const name = surfAt(x + 0.25), next = surfAt(x + 0.75);
+    const g = chunk(x).road, T = at(x).tint, b = x + 0.5, ya = profile(x), yb = profile(b);
+    if (name === 'wood') {                               // the deck itself is a bridge; this is the gorge floor below it
+      const u = Math.min(under(x + 0.01), profile(x) - 0.25), u2 = Math.min(under(b - 0.01), profile(b) - 0.25);
+      g.quad([x, u, -3], [b, u2, -3], [b, u2, 3], [x, u, 3], g.jit(grey(at(x).rock, T), 0.04));
+      continue;
+    }
+    const w = waterZones.find((q) => x >= q.x0 && x < q.x1);
+    if (w && w.type === 'gap') {                         // bare broken rock down into the gap
+      const c = g.jit(grey(at(x).rock * 0.85, T), 0.06);
+      g.quad([x, ya, -3], [b, yb, -3], [b, yb, 3], [x, ya, 3], c);
+      continue;
+    }
+    const wob = name === 'tarmac' || name === 'wet_tarmac' ? 0 : 0.22;   // loose surfaces have ragged edges
+    const e = (q, s) => s * (ROAD_W + (noise(q * 0.9, s * 9) - 0.5) * 2 * wob);
+    const v = ROAD[name] * (name === 'tarmac' || name === 'wet_tarmac' ? 1 : 0.97 + 0.06 * noise(x * 0.7));
+    const c = grey(v, T);
+    g.quad([x, ya, e(x, -1)], [b, yb, e(b, -1)], [b, yb, e(b, 1)], [x, ya, e(x, 1)], c);
+    // kerb: the visible thickness of the road
+    for (const s of [-1, 1]) g.quad([x, ya, e(x, s)], [b, yb, e(b, s)], [b, yb - 0.5, e(b, s) + s * 0.22], [x, ya - 0.5, e(x, s) + s * 0.22], grey(v * 0.72, T), [x, ya - 0.2, 0]);
+    if (name !== next && next !== 'wood') continue;
+    const i = Math.round((x - X0) * 2);
+    if (name === 'tarmac' || name === 'wet_tarmac') {
+      for (const s of [-1, 1]) decal(g, x, b, s * 2.42, s * 2.3, 0.97, T);
+      if (i % 12 < 6) decal(g, x, b, -0.07, 0.07, 0.97, T);
+      if (name === 'wet_tarmac' && rng() < 0.2) splat(g, x, (rng() - 0.5) * 4, 0.9 + rng() * 1.5, 0.22 + rng() * 0.35, 0.80, T);
+      if (name === 'tarmac' && rng() < 0.02) decal(g, x, Math.min(b + 1, X1), -1.9, -0.6, 0.52, T, 0.012);
+    } else if (name === 'gravel') {
+      for (const s of [-1, 1]) decal(g, x, b, s * 1.2 - 0.3, s * 1.2 + 0.3, 0.68, T, 0.014);
+      for (let k = 0; k < 4 * detail; k++) { const r = 0.03 + rng() * rng() * 0.13, z = (rng() - 0.5) * 6.2, px = x + rng() * 0.5; g.blob(px, profile(px) + r * 0.3, z, r, r * 0.7, r, grey(0.45 + rng() * 0.45, T), 0.3); }
+    } else if (name === 'broken') {
+      if (rng() < 0.26) splat(g, x, (rng() - 0.5) * 4.2, 0.4 + rng() * 0.7, 0.25 + rng() * 0.45, 0.36, T);
+      if (rng() < 0.30) { const z = (rng() - 0.5) * 4; decal(g, x, b, z, z + 0.05, 0.30, T); }
+      if (rng() < 0.4) { const r = 0.08 + rng() * 0.16, z = (rng() < 0.5 ? -1 : 1) * (1.4 + rng() * 1.6); g.box(x, ya + r * 0.25, z, r * 2.4, r * 0.7, r * 1.9, grey(0.55 + rng() * 0.2, T), rng() * 3); }
+    } else if (name === 'sand') {
+      if (i % 2 === 0) decal(g, x, x + 0.13, -2.4 + noise(x) * 1.2, 1.2 + noise(x, 5) * 1.3, 0.84, T);
+    } else if (name === 'mud') {
+      for (const s of [-1, 1]) decal(g, x, b, s * 1.05 - 0.26 + noise(x * 0.4, s) * 0.16, s * 1.05 + 0.26, 0.24, T, 0.014);
+      if (rng() < 0.13) splat(g, x, (rng() - 0.5) * 3.6, 0.6 + rng() * 1.1, 0.25 + rng() * 0.4, 0.82, T);
+      if (rng() < 0.6) { const r = 0.1 + rng() * 0.17; g.blob(x, ya, (rng() < 0.5 ? -1 : 1) * (2.4 + rng() * 0.5), r * 1.6, r, r, grey(0.32, T)); }
+    }
+  }
+
+  // ---------- water ----------
+  const glint = new DynamicTexture('glint', { width: 256, height: 256 }, scene, true);
+  {
+    const c = glint.getContext(); c.fillStyle = '#d2d2d2'; c.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 64; i++) { c.fillStyle = i % 3 ? 'rgba(255,255,255,0.75)' : 'rgba(150,150,150,0.45)'; const w = 14 + rng() * 60, x = rng() * 256, y = rng() * 256, h = 1 + rng() * 2; c.fillRect(x, y, w, h); c.fillRect(x - 256, y, w, h); }
+    glint.update(); glint.wrapU = glint.wrapV = Texture.WRAP_ADDRESSMODE; glint.anisotropicFilteringLevel = 8;
+  }
+  const waterMat = unlit('water'); waterMat.diffuseTexture = glint;
+  const waterStrip = (name, rows) => {      // rows: [z, y, xa, xb, value, tint]
+    const g = new Geo(rng), uv = [];
+    for (let j = 0; j < rows.length - 1; j++) {
+      const [z, y, a, b, v, T] = rows[j], [z2, y2, a2, b2, v2] = rows[j + 1], n = Math.max(1, Math.round((b - a) / 40));
+      for (let k = 0; k < n; k++) {
+        const P = [[lerp(a, b, k / n), y, z], [lerp(a, b, (k + 1) / n), y, z], [lerp(a2, b2, (k + 1) / n), y2, z2], [lerp(a2, b2, k / n), y2, z2]];
+        for (const [i0, i1, i2] of [[0, 1, 2], [0, 2, 3]]) {
+          g.tri(P[i0], P[i1], P[i2], [1, 1, 1]);
+          const base = g.c.length - 12;
+          [i0, i1, i2].forEach((q, m) => { const val = q < 2 ? v : v2; for (let ch = 0; ch < 3; ch++) g.c[base + m * 4 + ch] = val * T[ch]; uv.push(P[q][0] / 9, P[q][2] / 5); });
+        }
+      }
+    }
+    const m = g.mesh(name, scene, waterMat); m.setVerticesData('uv', new Float32Array(uv)); return m;
+  };
+  for (const w of waterZones) {
+    const T = at(w.mid).tint, rows = [];
+    for (let z = 30; z >= (lakeAt(w.mid) ? -26 : -90); z -= 2) { const m = w.mid + meander(w, z), h = w.half + w.soft + 1; rows.push([z, riverY(w, z), m - h, m + h, 0.84 + 0.14 * ss(-z, -4, 40), T]); }
+    waterStrip('river', rows);
+  }
+  for (const l of lakes) {
+    const T = at((l.x0 + l.x1) / 2).tint, a = l.x0 - 50, b = l.x1 + 50;
+    waterStrip('lake', [-14, -22, -32, -48, -70, -100, ...(l.sea ? [-160, -260, -400] : [])].map((z) => [z, l.y, a - (z < -90 ? 260 : 0), b + (z < -90 ? 260 : 0), 0.90 + 0.14 * ss(-z, 14, 110), T]));
+  }
+
+  // ---------- planting ----------
+  const propsAt = (x) => chunk(Math.min(X1 - 1, Math.max(X0, x))).props;
+  const leafAt = (x, z) => at(x).leaf * (0.86 + 0.28 * rng()) + ss(-z, 14, 70) * 0.16;   // paler with distance
+  const branch = (g, p, q, r, col) => g.beam(p, q, r, r * 0.6, col);
+  const make = {
+    tree(x, z, y, T) {
+      const g = propsAt(x), s = 1.7 + rng() * 1.7, v = leafAt(x, z), lean = (rng() - 0.5) * 0.6;
+      branch(g, [x, y - 0.3, z], [x + lean, y + s * 1.25, z], 0.13 * s, grey(v * 0.62, T));
+      const n = 2 + Math.floor(rng() * 3);
+      for (let i = 0; i < n; i++) { const r = s * (0.55 + rng() * 0.35); g.blob(x + lean + (rng() - 0.5) * s * 1.1, y + s * (1.35 + rng() * 0.75), z + (rng() - 0.5) * s * 0.9, r * 1.15, r * 0.82, r, grey(v * (0.92 + rng() * 0.16), T)); }
+    },
+    acacia(x, z, y, T) {            // flat-topped thorn tree
+      const g = propsAt(x), s = 1.1 + rng() * 0.8, v = leafAt(x, z), top = y + 2.5 * s;
+      branch(g, [x, y - 0.2, z], [x + 0.1, y + 1.1 * s, z], 0.13 * s, grey(v * 0.6, T));
+      for (let i = 0; i < 3; i++) { const a = i * 2.1 + rng(), px = x + Math.cos(a) * 1.05 * s, pz = z + Math.sin(a) * 0.9 * s, py = top + (rng() - 0.5) * 0.5; branch(g, [x + 0.1, y + 1.05 * s, z], [px, py, pz], 0.07 * s, grey(v * 0.6, T)); g.blob(px, py + 0.1, pz, 1.25 * s, 0.3 * s, 1.05 * s, grey(v, T), 0.2); }
+    },
+    palm(x, z, y, T) {
+      const g = propsAt(x), h = 4.6 + rng() * 3.6, v = leafAt(x, z), lean = (rng() - 0.5) * 2.8, lz = (rng() - 0.5) * 1.2;
+      let p = [x, y - 0.3, z];
+      for (let i = 1; i <= 5; i++) { const t = i / 5, q = [x + lean * t * t, y + h * t, z + lz * t * t]; g.beam(p, q, 0.17 - 0.016 * i, 0.155 - 0.016 * i, grey(v * (i % 2 ? 0.95 : 1.12), T), 5); p = q; }
+      const n = 10, o = rng();
+      for (let i = 0; i < n; i++) {                       // fronds: folded blades that arch and droop
+        const a = (i / n) * 6.283 + o, len = 2.1 + rng() * 0.7, up = 0.35 + rng() * 0.45, c = Math.cos(a), s = Math.sin(a), wd = 0.34;
+        const m = [p[0] + c * len * 0.5, p[1] + up, p[2] + s * len * 0.5], e = [p[0] + c * len, p[1] - 0.45 - rng() * 0.6, p[2] + s * len], from = [p[0], p[1] - 6, p[2]];
+        for (const k of [-1, 1]) { const sd = [m[0] - s * wd * k, m[1] - 0.2, m[2] + c * wd * k], cl = g.jit(grey(v * (k > 0 ? 0.82 : 1), T), 0.06); g.tri(p, m, sd, cl, from); g.tri(m, e, sd, cl, from); }
+      }
+      for (let i = 0; i < 3; i++) g.blob(p[0] + Math.cos(i * 2.1) * 0.17, p[1] - 0.18, p[2] + Math.sin(i * 2.1) * 0.17, 0.13, 0.15, 0.13, grey(0.28, T), 0.1);
+    },
+    bamboo(x, z, y, T) {
+      const g = propsAt(x), v = leafAt(x, z);
+      for (let i = 0; i < 9; i++) {
+        const a = rng() * 6.283, h = 3.6 + rng() * 2.6, out = 0.5 + rng() * 1.5, b = [x + Math.cos(a) * 0.3, y - 0.2, z + Math.sin(a) * 0.3];
+        const m = [b[0] + Math.cos(a) * out * 0.3, y + h * 0.65, b[2] + Math.sin(a) * out * 0.3], e = [b[0] + Math.cos(a) * out, y + h, b[2] + Math.sin(a) * out];
+        g.beam(b, m, 0.05, 0.04, grey(v * 1.2, T), 3); g.beam(m, e, 0.04, 0.015, grey(v * 1.2, T), 3);
+        for (let k = 0; k < 5; k++) { const t = rng(), q = [lerp(m[0], e[0], t), lerp(m[1], e[1], t), lerp(m[2], e[2], t)], r = rng() * 6.283; g.tri(q, [q[0] + Math.cos(r) * 0.8, q[1] - 0.35, q[2] + Math.sin(r) * 0.5], [q[0] + Math.cos(r + 0.5) * 0.5, q[1] - 0.05, q[2] + Math.sin(r + 0.5) * 0.4], g.jit(grey(v, T), 0.1), [q[0], q[1] - 3, q[2]]); }
+      }
+    },
+    bush(x, z, y, T) { const g = propsAt(x), r = 0.3 + rng() * 0.6; g.blob(x, y + r * 0.4, z, r * 1.3, r * 0.8, r, grey(leafAt(x, z) * 1.12, T)); },
+    rocks(x, z, y, T) {
+      const g = propsAt(x), r = 0.25 + rng() * rng() * 1.7, v = at(x).rock * (0.95 + rng() * 0.35);
+      g.blob(x, y + r * 0.25, z, r * 1.25, r * 0.8, r, grey(v, T), 0.3);
+      if (r > 0.7) g.blob(x + r * 1.3, y + r * 0.1, z + r * 0.5, r * 0.5, r * 0.38, r * 0.45, grey(v, T), 0.3);
+    },
+    grass(x, z, y, T) {
+      const g = propsAt(x), kaas = idAt(x) === 'kaas', v = at(x).leaf * (kaas ? 1.05 : 1.2);
+      for (let i = 0; i < 3; i++) {
+        const a = rng() * 6.283, h = 0.16 + rng() * 0.26, tip = [x + Math.cos(a) * 0.16, y + h, z + Math.sin(a) * 0.12];
+        g.tri([x - 0.04, y - 0.03, z], [x + 0.04, y - 0.03, z], tip, grey(v, T), [x, y, z - 1]);
+        if (kaas && i < 2) { const f = 0.05 + rng() * 0.035; g.blob(tip[0], tip[1], tip[2], f, f * 0.7, f, grey(1.04, T), 0.1); }   // plateau in flower
+      }
+    },
+    huts(x, z, y, T) {
+      const g = propsAt(x), w = 3 + rng() * 1.6, d = 2.6, h = 1.7, yaw = (rng() - 0.5) * 0.5, c = Math.cos(yaw), s = Math.sin(yaw);
+      const P = (lx, ly, lz) => [x + lx * c - lz * s, y + ly, z + lx * s + lz * c];
+      g.box(x, y + h / 2 - 0.4, z, w, h + 0.8, d, grey(0.88, T), yaw);
+      const e = w / 2 + 0.45, f = d / 2 + 0.55, from = P(0, h - 1, 0), rc = grey(at(x).rock * 0.75, T);
+      g.quad(P(-e, h - 0.15, f), P(e, h - 0.15, f), P(e * 0.8, h + 1.25, 0), P(-e * 0.8, h + 1.25, 0), rc, from);
+      g.quad(P(-e, h - 0.15, -f), P(e, h - 0.15, -f), P(e * 0.8, h + 1.25, 0), P(-e * 0.8, h + 1.25, 0), rc, from);
+      for (const k of [-1, 1]) g.tri(P(k * e, h - 0.15, f), P(k * e, h - 0.15, -f), P(k * e * 0.8, h + 1.25, 0), rc, from);
+      const dr = P(w * 0.18, 0.62, d / 2 + 0.02); g.box(dr[0], dr[1], dr[2], 0.7, 1.25, 0.06, grey(0.16, T), yaw);
+      const wn = P(-w * 0.25, 0.95, d / 2 + 0.02); g.box(wn[0], wn[1], wn[2], 0.55, 0.5, 0.06, grey(0.2, T), yaw);
+    },
+    temple(x, z, y, T) {            // small stone shrine with a stepped spire
+      const g = propsAt(x), col = grey(0.80, T);
+      g.box(x, y, z, 5, 1.1, 4.2, grey(0.68, T)); g.box(x, y + 1.6, z, 3, 2.2, 2.8, col); g.box(x, y + 1.35, z + 1.42, 0.8, 1.6, 0.08, grey(0.14, T));
+      let w = 3.2, yy = y + 2.75;
+      for (let i = 0; i < 7; i++) { g.box(x, yy + 0.3, z, w, 0.6, w * 0.92, grey(i % 2 ? 0.74 : 0.86, T), 0, 0.86); yy += 0.6; w *= 0.84; }
+      g.blob(x, yy + 0.2, z, 0.4, 0.28, 0.4, grey(0.6, T), 0.05); g.beam([x, yy, z], [x, yy + 1.5, z], 0.035, 0.02, grey(0.15, T));
+      g.tri([x, yy + 1.5, z], [x, yy + 1.0, z], [x + 0.95, yy + 1.2, z], grey(0.15, T), [x, yy, z - 1]);
+      for (const k of [-1, 1]) g.beam([x + k * 1.9, y + 0.5, z + 1.8], [x + k * 1.9, y + 2.6, z + 1.8], 0.13, 0.1, grey(0.72, T), 6);
+    },
+  };
+  const Z = { tree: [-11, -66], acacia: [-8, -62], palm: [-7.5, -30], bamboo: [-7, -26], bush: [-4.6, -40], rocks: [-4.4, -46], grass: [-3.5, -17], huts: [-13, -30], temple: [-16, -28] };
+  for (const kind of Object.keys(Z)) {
+    for (let x = X0 + 2; x < X1 - 6; x += 10) {
+      const id = idAt(x), per = BIOMES[id][kind] * (kind === 'grass' || kind === 'bush' ? detail : 1) / 10;
+      let n = Math.floor(per) + (rng() < per % 1 ? 1 : 0);
+      if (kind === 'tree' || kind === 'palm') n = Math.round(n * (0.35 + 1.3 * noise(x * 0.045 + 80)));   // clearings and thickets
+      while (n-- > 0) {
+        const px = x + rng() * 10, k = rng();
+        // some low planting on the near verge gives parallax without ever covering the bike
+        const near = (kind === 'grass' || kind === 'rocks' || kind === 'bush') && rng() < 0.28;
+        const z = near ? 3.7 + rng() * 2 : lerp(Z[kind][0], Z[kind][1], kind === 'tree' ? k : k * k);
+        if (inChannel(px, z, kind === 'huts' || kind === 'temple' ? 4 : 0)) continue;
+        const y = land(px, z), lk = lakeAt(px);
+        if (lk && y < lk.y + 0.25) continue;                                      // nothing grows under the lake
+        if ((kind === 'huts' || kind === 'temple') && Math.abs(land(px + 2.5, z) - land(px - 2.5, z)) > 1.6) continue;
+        if (near && kind !== 'grass') { const g = propsAt(px), r = 0.12 + rng() * 0.2; g.blob(px, y + r * 0.3, z, r * 1.3, r * 0.8, r, grey(at(px).rock, at(px).tint), 0.3); continue; }
+        make[kind](px, z, y, at(px).tint);
+      }
+    }
+  }
+
+  // ---------- roadside ----------
+  let lastTop = null;
+  const gates = [startX, finishX, ...checkpoints.map((c) => c.x)];
+  const dryRoad = (x, pad = 2) => !gates.some((q) => Math.abs(q - x) < 1.3) && !waterZones.some((w) => x > w.x0 - pad && x < w.x1 + pad) && !marks.bridges.some((b) => x > b.x0 - pad && x < b.x1 + pad);
+  for (let x = X0 + 4; x < X1 - 4; x += 1) {
+    const B = BIOMES[idAt(x)], T = at(x).tint, g = propsAt(x), i = Math.round(x - X0);
+    // black-and-white parapet stones: the signature of a Sahyadri ghat road
+    if (B.parapet && i % 2 === 0 && dryRoad(x) && i % 46 < 38) for (const z of [-3.15, 3.2]) g.box(x, profile(x) + 0.17, z, 1.15, 0.62, 0.3, grey((i / 2) % 2 ? 0.13 : 0.98, T), 0, 0.9);
+    // white guard stones elsewhere
+    if (!B.parapet && i % 12 === 0 && dryRoad(x)) for (const z of [-3.2, 3.25]) { g.box(x, profile(x) + 0.17, z, 0.17, 0.62, 0.17, grey(0.98, T)); g.box(x, profile(x) + 0.42, z, 0.18, 0.13, 0.18, grey(0.13, T)); }
+    // kilometre stone
+    if (i % 90 === 30 && dryRoad(x)) { const y = profile(x); g.box(x, y + 0.35, -3.9, 0.62, 0.9, 0.24, grey(0.98, T)); g.box(x, y + 0.88, -3.9, 0.62, 0.18, 0.24, grey(0.3, T)); g.box(x, y + 1.02, -3.9, 0.62, 0.12, 0.24, grey(0.3, T), 0, 0.6); g.box(x, y + 0.45, -3.775, 0.36, 0.05, 0.02, grey(0.15, T)); g.box(x, y + 0.3, -3.775, 0.26, 0.05, 0.02, grey(0.15, T)); }
+    // power line
+    if (i % 26 === 0 && !B.parapet) {
+      const z = -8.6, y = land(x, z), top = y + 6.4, c = grey(0.34, T);
+      g.beam([x, y - 1, z], [x, top, z], 0.11, 0.07, c, 6); g.box(x, top - 0.45, z, 0.1, 0.1, 1.7, c); g.box(x, top - 1.05, z, 0.1, 0.1, 1.2, c);
+      if (lastTop && x - lastTop[0] < 30) for (const dz of [-0.75, 0.75]) for (let k = 0; k < 6; k++) { const p = (t) => [lerp(lastTop[0], x, t), lerp(lastTop[1], top, t) - 0.38 - 4 * 0.75 * t * (1 - t), z + dz]; g.beam(p(k / 6), p((k + 1) / 6), 0.014, 0.014, c, 3); }
+      lastTop = [x, top];
+    }
+  }
+
+  // bridges: planks, posts, rope rails and trestles down into the gorge
+  for (const b of marks.bridges) {
+    const T = at(b.x0).tint;
+    for (let x = b.x0; x < b.x1 - 0.05; x += 0.4) { const g = propsAt(x); g.box(x + 0.2, b.y - 0.07, (rng() - 0.5) * 0.14, 0.35, 0.13, 5 + rng() * 0.3, g.jit(grey(0.74, T), 0.12)); }
+    const g = propsAt(b.x0 + 1);
+    for (const z of [-1.7, 1.7]) g.box((b.x0 + b.x1) / 2, b.y - 0.32, z, b.x1 - b.x0, 0.34, 0.22, grey(0.34, T));
+    for (let x = b.x0 + 0.3; x <= b.x1; x += 2.85) {
+      for (const z of [-2.4, 2.4]) {
+        g.box(x, b.y + 0.42, z, 0.13, 1.1, 0.13, grey(0.3, T));
+        if (x + 2.85 <= b.x1 + 0.1) for (const h of [0.5, 0.88]) g.beam([x, b.y + h, z], [x + 2.85, b.y + h, z], 0.028, 0.028, grey(0.3, T), 3);
+        const f = under(x); if (b.y - f > 1) g.beam([x, f - 0.4, z * 1.12], [x, b.y - 0.2, z * 0.8], 0.14, 0.12, grey(0.36, T));
+      }
+      const f = under(x); if (b.y - f > 2) { g.beam([x, f + 0.4, -2.4], [x, b.y - 0.6, 2], 0.06, 0.06, grey(0.36, T)); g.beam([x, f + 0.4, 2.4], [x, b.y - 0.6, -2], 0.06, 0.06, grey(0.36, T)); }
+    }
+  }
+
+  // boats and jetties on open water
+  for (const l of lakes) {
+    for (let x = Math.max(l.x0, startX - 30) + 14; x < l.x1 - 10; x += l.sea ? 21 : 44) {
+      const px = x + rng() * 14, z = -27 - rng() * 17, g = propsAt(px), T = at(px).tint, len = 2.2 + rng() * 1.2, yaw = (rng() - 0.5) * 0.9, c = Math.cos(yaw), s = Math.sin(yaw);
+      if (land(px, z) > l.y - 0.4) continue;
+      const P = (u, h, v) => [px + u * c - v * s, l.y + h, z + u * s + v * c], rim = [[-1, 0.62, 0], [-0.55, 0.42, 0.55], [0.45, 0.42, 0.55], [1.15, 0.85, 0], [0.45, 0.42, -0.55], [-0.55, 0.42, -0.55]].map(([u, h, v]) => P(u * len, h, v)), keel = [[-0.7, -0.15, 0], [0.75, -0.15, 0]].map(([u, h, v]) => P(u * len, h, v));
+      for (let i = 0; i < 6; i++) { const a = rim[i], b = rim[(i + 1) % 6], kk = i === 0 || i === 5 ? keel[0] : i === 2 || i === 3 ? keel[1] : null, cl = grey(0.17, T); if (kk) g.tri(a, b, kk, cl, P(0, 1.2, 0)); else g.quad(a, b, i === 1 ? keel[1] : keel[0], i === 1 ? keel[0] : keel[1], cl, P(0, 1.2, 0)); }
+      if (rng() < 0.6) { g.beam(P(0, 0.2, 0), P(0, 3.4, 0), 0.05, 0.03, grey(0.2, T)); g.tri(P(0.05, 3.3, 0), P(0.05, 0.8, 0), P(len * 0.85, 0.95, 0), grey(0.97, T), P(0, 1, -2)); }
+    }
+    if (l.sea) for (let x = Math.max(l.x0, startX) + 40; x < Math.min(l.x1, finishX); x += 125) {
+      const T = at(x).tint, g = propsAt(x);
+      for (let z = -15; z > -27; z -= 0.45) g.box(x, l.y + 0.75, z, 1.5, 0.09, 0.38, g.jit(grey(0.72, T), 0.1));
+      for (let z = -16; z > -27; z -= 2.6) for (const k of [-0.7, 0.7]) g.beam([x + k, l.y - 1.5, z], [x + k, l.y + 1.25, z], 0.08, 0.07, grey(0.28, T));
+    }
+  }
+
+  // ---------- waterfalls down the ghat walls ----------
+  let waterfallTexture = null;
+  const fallSites = [];
+  for (let x = startX + 26; x < finishX + 60; x += 100 / 1.1) if (BIOMES[idAt(x)].falls) fallSites.push(x + rng() * 22);
+  if (fallSites.length) {
+    const tex = new DynamicTexture('fallTex', { width: 64, height: 256 }, scene, true), c = tex.getContext();
+    c.fillStyle = '#e4e6e8'; c.fillRect(0, 0, 64, 256);
+    for (let i = 0; i < 90; i++) { c.fillStyle = i % 2 ? 'rgba(255,255,255,0.9)' : 'rgba(168,174,182,0.55)'; const x = rng() * 64, y = rng() * 256, h = 30 + rng() * 90; c.fillRect(x, y, 1 + rng() * 3, h); c.fillRect(x, y - 256, 1 + rng() * 2, h); }
+    tex.update(); tex.wrapU = tex.wrapV = Texture.WRAP_ADDRESSMODE; waterfallTexture = tex;
+    const mat = unlit('fallMat'); mat.diffuseTexture = tex;
+    for (const x of fallSites) {
+      const z = -25, y0 = Math.min(land(x, z + 1), land(x - 2, z + 3), land(x + 2, z + 3)) - 0.4, H = 18 + rng() * 6, T = at(x).tint, g = propsAt(x);
+      // stepped basalt face with a cleft for the water
+      for (let i = 0; i < 26; i++) { const u = (rng() - 0.5) * 24, t = rng(), side = Math.abs(u) < 2 ? Math.sign(u || 1) * 3.4 : u, r = 2 + rng() * 1.9; g.blob(x + side, y0 + t * H * (1 - Math.abs(side) / 34), z - 1.6 - t * 3 - rng(), r * 1.2, r * 1.25, r * 0.8, grey(at(x).rock * (0.8 + t * 0.35), T), 0.26); }
+      for (let i = 0; i < 7; i++) { const r = 0.6 + rng() * 0.8; g.blob(x + (rng() - 0.5) * 6, y0 + 0.2, z + 1 + rng() * 2, r, r * 0.7, r, grey(at(x).rock, T), 0.3); }
+      const sheet = MeshBuilder.CreatePlane('fall', { width: 2.6 + rng() * 1.2, height: H, sideOrientation: 2 }, scene);
+      sheet.position.set(x, y0 + H / 2, z + 1.3); sheet.material = mat; sheet.isPickable = false;
+      const pool = MeshBuilder.CreateDisc('pool', { radius: 3, tessellation: 9, sideOrientation: 2 }, scene);
+      pool.rotation.x = Math.PI / 2; pool.scaling.y = 0.5; pool.position.set(x, y0 + 0.35, z + 2); pool.material = waterMat; pool.isPickable = false;
+    }
+  }
+
+  // ---------- turbines ----------
+  const spin = [];
+  for (let x = startX - 30; x < finishX + 140; x += 76) {
+    if (!BIOMES[idAt(x)].turbines) continue;
+    const px = x + rng() * 34, z = -48 - rng() * 30, y = land(px, z), T = at(px).tint, H = 19 + rng() * 6, g = propsAt(px);
+    g.beam([px, y - 1, z], [px, y + H, z], 0.5, 0.26, grey(0.80, T), 8); g.box(px, y + H, z + 0.3, 0.8, 0.8, 2, grey(0.74, T));
+    const hub = new TransformNode('hub', scene); hub.position.set(px, y + H, z + 1.5); hub.rotation.z = rng() * 2;
+    const bg = new Geo(rng); bg.blob(0, 0, 0, 0.5, 0.5, 0.5, grey(0.7, T), 0.05);
+    for (let b = 0; b < 3; b++) { const a = b * 2.0944, c = Math.cos(a), s = Math.sin(a), R = (r, w) => [c * r - s * w, s * r + c * w, 0]; bg.tri(R(0.3, -0.2), R(2, 0.85), R(10, 0), grey(0.86, T), [0, 0, -1]); bg.tri(R(0.3, -0.2), R(2, -0.25), R(10, 0), grey(0.72, T), [0, 0, -1]); }
+    const m = bg.mesh('blades', scene, landMat); m.unfreezeWorldMatrix(); m.doNotSyncBoundingInfo = false; m.parent = hub;
+    spin.push(hub);
+  }
+
+  // ---------- skyline: four layers of hills sinking into haze ----------
+  // light is baked into the colours, so the paper-cut layering holds at any distance
+  const hazeAt = (x) => at(x).tint.map((v) => v * 0.945);
+  const skyMat = unlit('skyline'); skyMat.fogEnabled = false;
+  const SHAPES = {
+    mesa: (x, i) => { const n = fbm(x * 0.011 + i * 17.3); return 0.16 + 0.5 * ss(n, 0.40, 0.45) + 0.34 * ss(n, 0.55, 0.585) + 0.03 * noise(x * 0.12, i); },
+    ghat: (x, i) => { const n = fbm(x * 0.012 + i * 31.7), t = 1 - Math.abs(2 * noise(x * 0.021 + i * 9.1) - 1); return 0.30 + 0.42 * ss(n, 0.28, 0.66) + 0.24 * ss(t, 0.35, 0.8) + 0.07 * noise(x * 0.11, i); },
+    hill: (x, i) => 0.22 + 0.95 * Math.pow(fbm(x * 0.013 + i * 23.1), 1.25),
+    head: (x, i) => { const n = fbm(x * 0.010 + i * 11.9); return 0.95 * ss(n, 0.47, 0.62) - 0.12 + 0.05 * noise(x * 0.09, i); },
+  };
+  const LAYERS = [{ z: -88, d: 26, v: 0.60 }, { z: -128, d: 34, v: 0.70 }, { z: -182, d: 42, v: 0.79 }, { z: -250, d: 50, v: 0.86 }];
+  const ridgeH = (x, i) => { const [a, b, t] = mixAt(x); return lerp(a.ridge[i] * SHAPES[a.shape](x, i), b.ridge[i] * SHAPES[b.shape](x, i), t); };
+  const ridgeBase = (x) => { const lk = lakeAt(x), s = sample(SW, x) - at(x).front * 0.5; return lk ? lerp(s, lk.y, at(x).lake) : s; };
+  const SUN = [0.42, 0.72, 0.55];
+  LAYERS.forEach((ly, i) => {
+    const pad = 60 + i * 80, step = 3 + i * 1.2, ROWS = 9;
+    let g = new Geo(rng), prev = null, seg = 0;
+    const flush = () => { const m = g.mesh('ridge' + i, scene, skyMat); if (m) m.applyFog = false; g = new Geo(rng); };
+    for (let x = X0 - pad; x <= X1 + pad; x += step) {
+      const cx = Math.min(X1, Math.max(X0, x)), h = ridgeH(x, i), base = ridgeBase(cx), B = at(cx), hz = hazeAt(cx);
+      const col = Array.from({ length: ROWS }, (_, r) => {
+        const t = r / (ROWS - 1), j = noise(x * 0.5 + i, r * 3.7);
+        return [x + (j - 0.5) * step * 0.7 * (r > 0 && r < ROWS - 1 ? 1 : 0), (r ? base - 3 : base - 34) + (r ? h + 3 : 0) * (Math.pow(t, 0.85) + (r && r < ROWS - 1 ? (j - 0.5) * 0.07 : 0)), ly.z - ly.d * t * (0.8 + 0.4 * noise(x * 0.05, r + i * 5))];
+      });
+      if (prev) for (let r = 0; r < ROWS - 1; r++) {
+        const face = (a, b, c) => {
+          const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], w = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+          let n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]]; const l = Math.hypot(...n) || 1; n = n.map((q) => q / l); if (n[1] < 0) n = n.map((q) => -q);
+          const lit = Math.max(0, n[0] * SUN[0] + n[1] * SUN[1] + n[2] * SUN[2]), my = (a[1] + b[1] + c[1]) / 3 - base;
+          const strata = 1 - 0.07 * (Math.floor(my / (2.4 + i)) % 2 ? 1 : 0);                 // the banding of Deccan trap
+          const contrast = 0.62 - i * 0.13, v = ly.v * (1 - contrast * 0.62 + contrast * lit) * strata;
+          const up = clamp01(my / (9 + i * 5)), k = ss(up, -0.2, 0.8) * (1 - B.mist * 0.12);    // feet dissolve into haze
+          g.tri(a, b, c, hz.map((q, m) => lerp(q, v * B.tint[m], k)));
+        };
+        face(prev[r], col[r], col[r + 1]); face(prev[r], col[r + 1], prev[r + 1]);
+      }
+      prev = col;
+      if (++seg % 40 === 0) flush();
+    }
+    // a hill fort on the second skyline of the tableland (Sinhagad country)
+    if (i === 1) for (let x = startX + 20; x < finishX; x += 9) {
+      if (idAt(x) !== 'pune' || ridgeH(x, 1) < 19 || Math.abs(ridgeH(x - 24, 1) - ridgeH(x + 24, 1)) > 2) continue;
+      const B = at(x), v = grey(ly.v * 0.82, B.tint), y = ridgeBase(x) + ridgeH(x, 1), z = ly.z - ly.d + 2;
+      for (let k = -9; k <= 9; k++) { g.box(x + k * 2, y + 0.9, z, 2.05, 3, 1.4, g.jit(v, 0.02)); if (k % 2) g.box(x + k * 2, y + 2.7, z, 0.9, 0.8, 1.4, v); }
+      for (const k of [-19, -4, 4, 19]) { g.beam([x + k, y - 1, z + 0.6], [x + k, y + 4.6, z + 0.6], 2, 1.6, grey(ly.v * 0.76, B.tint), 7); g.beam([x + k, y + 4.6, z + 0.6], [x + k, y + 5.4, z + 0.6], 1.95, 1.95, v, 7); }
+      break;
+    }
+    flush();
+  });
+
+  // ---------- drifting cloud banks ----------
+  const mists = [];
+  {
+    const tex = new DynamicTexture('mistTex', { width: 256, height: 64 }, scene, true), c = tex.getContext();
+    c.clearRect(0, 0, 256, 64);
+    for (let i = 0; i < 26; i++) { const x = 45 + rng() * 166, y = 26 + rng() * 14, r = 14 + rng() * 14, gr = c.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, 'rgba(255,255,255,0.20)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); c.fillStyle = gr; c.fillRect(0, 0, 256, 64); }
+    tex.update(); tex.hasAlpha = true;
+    const mat = unlit('mistMat'); mat.diffuseTexture = tex; mat.useAlphaFromDiffuseTexture = true; mat.disableDepthWrite = true; mat.fogEnabled = false; mat.alpha = 0.85;
+    for (let x = X0; x < X1; x += 27) {
+      const px = x + rng() * 20, B = at(px); if (rng() > B.mist) continue;
+      const deep = rng(), m = MeshBuilder.CreatePlane('mist', { width: 60 + deep * 70, height: 9 + deep * 12, sideOrientation: 2 }, scene);
+      m.position.set(px, ridgeBase(px) + 5 + rng() * 8, -80 - deep * 90); m.material = mat; m.isPickable = false; m.applyFog = false;
+      mists.push({ m, x: px, s: 0.5 + rng() * 0.8 });
+    }
+  }
+
+  // ---------- birds ----------
+  const birds = [];
+  {
+    const mat = unlit('bird'); mat.emissiveColor = new Color3(0.2, 0.21, 0.23);
+    const wing = (k) => { const g = new Geo(rng); g.tri([0.22, 0, 0], [-0.18, 0, 0], [-0.12, 0, k * 0.95], [1, 1, 1]); return g; };
+    for (let f = 0; f < 3; f++) for (let i = 0; i < 6; i++) {
+      const root = new TransformNode('birdRoot', scene), w = [-1, 1].map((k) => { const m = wing(k).mesh('wing', scene, mat); m.unfreezeWorldMatrix(); m.doNotSyncBoundingInfo = false; m.parent = root; return m; });
+      root.scaling.setAll(0.95);
+      birds.push({ root, w, f, dx: -Math.abs(i - 2.5) * 1.5, dz: (i - 2.5) * 1.3, dy: rng() * 0.6, ph: rng() * 6 });
+    }
+  }
+
+  // ---------- upload ----------
+  for (const [k, c] of chunks) {
+    const l = c.land.mesh('land' + k, scene, landMat), r = c.road.mesh('road' + k, scene, landMat), p = c.props.mesh('props' + k, scene, landMat);
+    for (const m of [l, r, p]) if (m) m.receiveShadows = true;
+    if (p) shadows.addShadowCaster(p);
+  }
+  chunks.clear();
+
+  // ---------- hazards, checkpoints, finish, start gantry ----------
+  const solid = (name, w, h, d, x, y, z, mat) => { const m = MeshBuilder.CreateBox(name, { width: w, height: h, depth: d }, scene); m.position.set(x, y, z); m.material = mat; m.isPickable = false; shadows.addShadowCaster(m); return m; };
+  for (const w of waterZones) {
+    for (const bx of [w.x0, w.x1]) for (const bz of [-2.95, 2.95]) solid('hazard', 0.16, 1.1, 0.16, bx, w.surfaceY + 0.5, bz, redMat);
+    if (w.type === 'gap') solid('takeoff', 0.4, 0.08, 5.4, w.x0, w.surfaceY + 0.03, 0, redMat);   // jump here
+  }
+  const arch = (ax, mat) => {
+    const y = profile(ax);
+    for (const z of [-3.05, 3.05]) { solid('archPost', 0.2, 4.2, 0.2, ax, y + 1.9, z, blackMat); solid('archFoot', 0.6, 0.3, 0.6, ax, y + 0.05, z, blackMat); }
+    return solid('archBeam', 0.2, 0.42, 6.5, ax, y + 4.0, 0, mat);
+  };
+  const checkMarkers = checkpoints.map((c) => ({ x: c.x, mesh: arch(c.x, redMat) }));
+  arch(finishX, redMat); solid('finishBeam2', 0.2, 0.42, 6.1, finishX, profile(finishX) + 3.3, 0, redMat);
+  {
+    const g = new Geo(rng);      // chequered finish line
+    for (let i = 0; i < 3; i++) for (let j = 0; j < 12; j++) decal(g, finishX + i * 0.45, finishX + (i + 1) * 0.45, -2.7 + j * 0.45, -2.25 + j * 0.45, (i + j) % 2 ? 0.1 : 1, [1, 1, 1], 0.03);
+    const m = g.mesh('chequer', scene, landMat); m.receiveShadows = true;
+  }
+  arch(startX, blackMat);
+  const lampOffMat = flat('lampOff', Color3.FromHexString('#26282c'));
+  const lampOnMat = flat('lampOn', RED, 0.2); lampOnMat.emissiveColor = RED.scale(0.55);
+  const startLamps = [-1, 0, 1].map((i) => solid('lamp', 0.36, 0.36, 0.95, startX, profile(startX) + 4.4, i * 1.7, lampOffMat));
+
+  // ---------- per-frame life ----------
+  let time = 0;
+  const update = (dt, focusX) => {
+    time += dt;
+    for (const h of spin) h.rotation.z -= dt * 0.7;
+    if (waterfallTexture) waterfallTexture.vOffset = (waterfallTexture.vOffset + dt * 0.75) % 1;
+    glint.uOffset = (glint.uOffset + dt * 0.014) % 1;
+    for (const q of mists) q.m.position.x = q.x + Math.sin(time * 0.05 * q.s + q.x) * 14;
+    for (const b of birds) {
+      const cx = focusX + ((time * (2.2 + b.f * 0.5) + b.f * 53) % 130) - 60;
+      b.root.position.set(cx + b.dx, sample(SW, focusX) + 11 + b.f * 3 + b.dy + Math.sin(time * 0.4 + b.f) * 1.2, -30 - b.f * 14 + b.dz);
+      const flap = Math.sin(time * 7 + b.ph) * 0.55 * (0.4 + 0.6 * Math.max(0, Math.sin(time * 0.6 + b.f * 2))) + 0.12;
+      b.w[0].rotation.x = flap; b.w[1].rotation.x = -flap;
+    }
+  };
+  const atmosphereAt = (x) => { const [a, b, t] = mixAt(x); return { fogStart: lerp(a.fog[0], b.fog[0], t), fogEnd: lerp(a.fog[1], b.fog[1], t), haze: hazeAt(x) }; };
+
+  return { ...L, checkMarkers, startLamps, lampOnMat, lampOffMat, update, atmosphereAt, groundLine: (x) => sample(S, x) };
+}

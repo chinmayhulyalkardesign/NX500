@@ -29,7 +29,7 @@ Then open the printed local URL — the **2.5D game is the root page**. (The ear
 
 **On mobile / touch devices** the game auto-switches to a minimal on-screen control set (rotate to
 landscape): a red **GAS** button on the right, **JUMP** on the left, and a **⟳** restart in the centre.
-It also drops to a lighter render tier (reduced resolution, no SSAO, smaller shadows) to hold framerate.
+It also drops to a lighter render tier (capped resolution, smaller shadow map, less ground cover) to hold framerate.
 Append `?touch=1` to the URL to force the touch layer on any device.
 
 The bike rolls in from the far horizon during a 3-2-1 countdown and reaches the start line exactly at
@@ -39,7 +39,8 @@ The bike rolls in from the far horizon during a 3-2-1 countdown and reaches the 
 ## Layout
 
 - `index.html` + `src/game25/` — the 2.5D Pass Attack game, served at the root (`main25.js` = state
-  machine, physics, camera, HUD; `level.js` = data-driven level geometry, surfaces, and props)
+  machine, physics, camera, HUD; `level.js` = leg data and track maths; `world.js` = the landscape for each place;
+  `geo.js` = low-poly geometry builder)
 - `prototype.html` + `src/game/` — an earlier 3D expedition prototype ("First Light, Alibaug")
 - `public/` — runtime assets (`.glb` models)
 - `tools/` — mesh conversion / preprocessing scripts

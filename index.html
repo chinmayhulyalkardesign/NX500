@@ -74,6 +74,19 @@
         font-size: 15px; letter-spacing: 0.18em; line-height: 2; padding: 0 12vw;
       }
       @media (orientation: portrait) and (pointer: coarse) { #rotate { display: flex; } }
+      #credits { margin-top: 26px; font-size: 10px; letter-spacing: 0.06em; color: #85878b; }
+      #credits a { color: inherit; }
+      /* short screens (phones in landscape): tighten the menu so nothing is cut off */
+      @media (max-height: 460px) {
+        #startScreen .title { font-size: 24px; line-height: 1.15; }
+        #legPicker { margin-top: 14px; gap: 8px; padding: 0 16px; }
+        #legPicker .legBtn { padding: 9px 11px; font-size: 10px; letter-spacing: 0.08em; }
+        #startLoading, #startBtn { margin-top: 14px; }
+        #startBtn { padding: 9px 40px; }
+        #modeDivider { margin-top: 10px; }
+        #fullRunBtn { margin-top: 10px; padding: 9px 28px; }
+        #credits { margin-top: 10px; }
+      }
     </style>
   </head>
   <body>
@@ -91,6 +104,7 @@
       <button id="startBtn">START</button>
       <div id="modeDivider"><span class="line"></span><span class="label">OR</span><span class="line"></span></div>
       <button id="fullRunBtn">★ TAKE A FULL RUN</button>
+      <div id="credits">Motorcycle based on <a href="https://sketchfab.com/3d-models/nx500-64c0d16390394f848e82af0c5f0ce81b" target="_blank" rel="noopener">“Nx500” by Hiamproyou1</a> · CC BY 4.0</div>
     </div>
     <div class="hud" id="time">0:00.0</div>
     <div class="hud" id="dist"></div>
