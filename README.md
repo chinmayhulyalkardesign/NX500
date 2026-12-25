@@ -24,13 +24,11 @@ Then open the printed local URL — the **2.5D game is the root page**. (The ear
 | **W** | throttle |
 | **S** | brake |
 | **Space** | jump / hop |
-| **A / D** | rotate in the air |
 | **R** | restart |
 
-**Into the Ghats rides by Trials rules** (`rules: 'trials'` in `level.js`): time slows in the air, and you
-tilt the bike to match the outline where it will land (**W** nose up, **S** nose down). Clean landings give
-speed; bad ones destroy the bike. On climbs, holding **W** lifts the front wheel until it loops out, and
-leaning forward with **D** holds it down but spins the rear.
+**Into the Ghats** (`rules: 'trials'` in `level.js`) is about the ride: hold the gas, and hop the two washouts
+with **Space** when prompted. The bike levels itself in the air. Miss a gap and it shatters, and you are riding
+again on the run-up a third of a second later.
 
 **On mobile / touch devices** the game auto-switches to a minimal on-screen control set (rotate to
 landscape): a red **GAS** button on the right, **JUMP** on the left, and a **⟳** restart in the centre.

@@ -7,7 +7,7 @@ import {
 import '@babylonjs/loaders/glTF';
 import { LEG_CREEKS, LEG_PUNE, LEG_GHATS, LEG_VALLEY, LEG_KAAS, LEG_FULL } from './level.js';
 import { buildLevel } from './world.js';
-import { createTrials, wrap, TUNE } from './trials.js';
+import { createTrials, TUNE } from './trials.js';
 import { createDebris, sampleShape } from './debris.js';
 import { createRiderRig } from './riderRig.js';
 import { splitWheel } from './wheels.js';
@@ -203,11 +203,11 @@ function updateAudio(v, grounded, active) {
   if (engineLoopSound.isReady() && engineLoopSound.isPlaying) {
     const speedFrac = Math.min(1, v / WASHOUT);
     if (TRIALS) {
-      // revs follow the throttle hand: they flare in the air and when the tyre spins, and sag in slow motion
+      // revs follow the throttle hand and flare in the air
       const gas = input.throttle && active && !bike.dead ? 1 : 0;
-      const want = 0.7 + speedFrac * 0.75 + gas * (0.18 + (grounded ? bike.spin * 0.55 : 0.3));
+      const want = 0.7 + speedFrac * 0.75 + gas * (grounded ? 0.18 : 0.3);
       revs += (want - revs) * 0.12;
-      engineLoopSound.setPlaybackRate(revs * (0.5 + 0.5 * slow));
+      engineLoopSound.setPlaybackRate(revs);
     } else engineLoopSound.setPlaybackRate(0.75 + speedFrac * 1.1);
     let vol = 0.25;
     if (!grounded) vol *= 0.4;   // airborne: duck the engine while the bike is off the ground
@@ -215,7 +215,6 @@ function updateAudio(v, grounded, active) {
   }
   if (bgmSound.isReady() && bgmSound.isPlaying) {
     bgmSound.setVolume(active ? bgmConf.volume : 0);
-    if (TRIALS) bgmSound.setPlaybackRate(bgmConf.rate * (0.55 + 0.45 * slow));
   }
 }
 
@@ -238,34 +237,31 @@ function respawn(reason) {
   showFlash(reason, 1100, '#ff2e2e');
 }
 
-// ---------- trials: crashes, landings and slow motion (legs with rules: 'trials') ----------
+// ---------- crashes, landings and slow motion (legs with rules: 'trials') ----------
 let slow = 1;                // how fast the world runs: 1 is normal, lower is slow motion
-let revs = 0.8, deadT = 0, hitStop = 0, wantRespawn = false, shake = 0, punch = 0, wasSlow = false;
-let crashes = 0, cleans = 0, jumps = 0;
+let revs = 0.8, deadT = 0, shake = 0, crashes = 0;
 const susp = { y: 0, v: 0 };
 const CALM = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-const AIR_SLOW = 0.36;
+const AIR_SLOW = 0.68, BIG_AIR = 1.25;   // a light touch, and only on the big jumps
+const WRECK_T = 0.32;                    // seconds you see the bike burst before you are riding again
 const poseMatrix = (px, py, a) => (p) => { const c = Math.cos(a), s = Math.sin(a); return [px + p[0] * c - p[1] * s, py + p[0] * s + p[1] * c, p[2]]; };
 const trials = TRIALS ? createTrials(L, bike, {
-  launch() { sfx.hop(); },
-  land(kind, impact, air) {
+  launch(hopped) { if (hopped) sfx.hop(); },
+  land(impact, air) {
     susp.v -= Math.min(3.4, impact * 0.42); rig.impact(Math.min(1.2, impact / 7));
-    if (air > 0.32) { jumps++; sfx.land(impact); shake = Math.min(0.32, impact * 0.028); dust.manualEmitCount = Math.round(18 + impact * 7); }
-    if (kind === 'clean') { cleans++; punch = 1; sfx.clean(bike.chain); showFlash(bike.chain > 1 ? `CLEAN ×${bike.chain}` : 'CLEAN', 700, '#17181a'); }
-    if (kind === 'rough') { sfx.rough(); showFlash('ROUGH', 700, '#6b6d70'); }
+    if (air > 0.32) { sfx.land(impact); shake = Math.min(0.2, impact * 0.018); dust.manualEmitCount = Math.round(18 + impact * 7); }
   },
   crash(reason) {
-    crashes++; ghost.a = 0; deadT = 0; hitStop = 0.09; wantRespawn = false; shake = 0.6;
+    crashes++; deadT = 0; shake = 0.35;
     const vx = bike.grounded ? bike.v * Math.cos(bike.pitch) : bike.vx, vy = bike.grounded ? bike.v * Math.sin(bike.pitch) : bike.vy;
-    const a = bike.pitch + bike.lift, place = poseMatrix(bike.x, bike.y + 0.02, a);
+    const a = bike.pitch, place = poseMatrix(bike.x, bike.y + 0.02, a);
     debris.burst('red', bodyPoints.map(place), [vx, Math.max(vy, 0)], 2.6, 0.18);
     for (const m of [bodyMesh, wheelF, wheelR, ...frameParts]) m.setEnabled(false);
     loose.forEach((w, i) => { const p = place([i ? -0.69 : 0.69, 0.375, 0]); w.m.setEnabled(true); w.live = true; w.p = [p[0], p[1] + 0.1, 0]; w.v = [vx * (0.55 + 0.35 * (1 - i)), 3 + Math.random() * 2.4, (i ? -1 : 1) * (0.6 + Math.random())]; });
     const h = place([-0.15, 1.05, 0]);
     Object.assign(thrown, { live: true, p: [h[0], Math.max(h[1], profile(h[0]) + 1.15), 0], v: [vx * 0.9 + 2, 5.2, 0.7], a: Math.min(a, 0.5), w: -5.2 });
     rig.thrown(true); riderMesh.parent = thrownNode; riderMesh.position.set(0.15, -1.05, 0);
-    if (reason === 'INTO THE GORGE') { doSplash(bike.x, bike.y); sfx.splash(); }
-    sfx.crash(); showFlash(reason, 1100, '#ff2e2e');
+    sfx.crash(); showFlash(reason, 900, '#ff2e2e');
     bike.v = 0; bike.vx = 0; bike.vy = 0;
   },
 }) : null;
@@ -276,52 +272,35 @@ const debris = TRIALS ? createDebris(scene, shadows, L.groundAt, { red: shardMat
 function shardMat(name, color, glow) { const m = flatMat(name, color, 0.3); m.emissiveColor = color.scale(glow); m.backFaceCulling = false; return m; }
 const thrown = { live: false }, thrownNode = TRIALS ? new TransformNode('thrown', scene) : null;
 const loose = TRIALS ? [wheelF, wheelR].map((w) => { const m = w.clone('looseWheel'); m.parent = null; m.setEnabled(false); shadows.addShadowCaster(m); return { m, live: false }; }) : [];
-// where you are about to land: line the bike up with this outline. Red means it will hurt.
-let ghost = null;
-if (TRIALS) {
-  const mat = new StandardMaterial('ghost', scene);
-  mat.disableLighting = true; mat.alpha = 0.2; mat.needDepthPrePass = true; mat.fogEnabled = false; mat.diffuseColor = Color3.Black(); mat.specularColor = Color3.Black();
-  const root = new TransformNode('ghostRoot', scene);
-  for (const w of [bodyMesh, wheelF, wheelR, ...frameParts]) { const m = w.clone('ghostPart', root); m.material = mat; m.receiveShadows = false; m.isPickable = false; }
-  root.setEnabled(false);
-  ghost = { root, mat, a: 0 };
-}
-
 // how fast the world should run this frame, from what the bike is doing
 function updateSlow(dt) {
   if (!TRIALS) return;
-  let want = 1, rate = 16;
-  if (bike.dead) { want = hitStop > 0 ? 0.03 : deadT < 0.55 ? 0.24 : 0.8; rate = hitStop > 0 ? 90 : 12; hitStop -= dt; }
-  else if (raceState === 'racing' && !bike.grounded && bike.landing && bike.airTotal > 0.42) {
-    // full speed off the lip and full speed into the ground: only the middle is slow
-    if (bike.airT > 0.05 && bike.landing.t > 0.1) want = AIR_SLOW;
-    rate = want < 1 ? 13 : 26;
-  }
-  slow += (want - slow) * (1 - Math.exp(-dt * rate));
+  const big = raceState === 'racing' && !bike.dead && !bike.grounded && bike.landing && bike.airTotal > BIG_AIR;
+  const want = big && bike.airT > 0.12 && bike.landing.t > 0.22 ? AIR_SLOW : 1;
+  slow += (want - slow) * (1 - Math.exp(-dt * 7));
   if (want === 1 && slow > 0.985) slow = 1;
-  const isSlow = !bike.dead && want < 1;
-  if (isSlow !== wasSlow) { if (isSlow) sfx.slowIn(); else if (!bike.dead) sfx.slowOut(); wasSlow = isSlow; }
 }
 function trialsRespawn() {
+  const x = trials.respawnX(lastCP);
   bike.reset(); trials.reset();
-  bike.x = lastCP; bike.y = profile(lastCP); bike.pitch = Math.atan(slopeAt(lastCP)); bike.v = TUNE.RESPAWN_V;
+  bike.x = x; bike.y = profile(x); bike.pitch = Math.atan(slopeAt(x)); bike.v = TUNE.RESPAWN_V;
   restoreModel(); jumpRequested = false; prev = null; slow = 1;
   renderX = bike.x; renderY = bike.y; camFocusY = bike.y; camRoll = 0; camPos.copyFromFloats(bike.x - 0.5, bike.y + 2.9, 11.6);
   sfx.respawn();
 }
 function restoreModel() {
   for (const m of [bodyMesh, wheelF, wheelR, ...frameParts]) m.setEnabled(true);
-  for (const w of loose) { w.live = false; w.m.setEnabled(false); }
   thrown.live = false; riderMesh.setEnabled(true); riderMesh.parent = bodyMesh.parent; riderMesh.position.set(0, 0, 0);
   rig.thrown(false); rig.snap(); susp.y = 0; susp.v = 0; shake = 0;
 }
 // everything that reacts: suspension, rider, wreckage, landing outline
 function updateTrialsFx(dt, wdt) {
+  if (bike.queued) susp.v -= 26 * Math.min(wdt, 1 / 60);      // crouch before the spring
   susp.v += (-susp.y * 260 - susp.v * 17) * Math.min(wdt, 1 / 60); susp.y = Math.max(-0.17, Math.min(0.05, susp.y + susp.v * Math.min(wdt, 1 / 60)));
   bodyMesh.position.y = susp.y;
   if (!thrown.live) riderMesh.position.y = susp.y * 0.7;
-  const surf = surfaceAt(bike.x), ctl = raceState === 'racing' ? input : NO_LEAN;
-  rig.update(wdt, { air: !bike.grounded, pitch: bike.pitch, tilt: Math.max(-1, Math.min(1, bike.tilt / TUNE.TILT)), slope: slopeAt(bike.x), lean: (ctl.right ? 1 : 0) - (ctl.left ? 1 : 0), brake: ctl.brake && bike.v > 1 ? 1 : 0, lift: bike.lift, speed: Math.min(1, bike.v / 28), rough: surf.bump > 0.02 ? 1 : 0 });
+  const surf = surfaceAt(bike.x);
+  rig.update(wdt, { air: !bike.grounded, pitch: bike.pitch, slope: slopeAt(bike.x), brake: raceState === 'racing' && input.brake && bike.v > 1 ? 1 : 0, crouch: bike.queued ? 1 : 0, speed: Math.min(1, bike.v / 28), rough: surf.bump > 0.02 ? 1 : 0 });
   debris.update(wdt);
   for (const w of loose) {
     if (!w.live) continue;
@@ -341,24 +320,8 @@ function updateTrialsFx(dt, wdt) {
       thrown.live = false; riderMesh.setEnabled(false); sfx.body(); shake = Math.max(shake, 0.18);
     }
   }
-  const show = raceState === 'racing' && !bike.grounded && !bike.dead && bike.landing && bike.airTotal > 0.42;
-  ghost.a += ((show ? 1 : 0) - ghost.a) * (1 - Math.exp(-dt * (show ? 14 : 30)));
-  ghost.root.setEnabled(ghost.a > 0.03);
-  let ask = 0;
-  if (show) {
-    const mis = wrap(bike.pitch - bike.landing.angle), ok = Math.abs(mis) <= TUNE.CLEAN && !bike.landing.bad;
-    ghost.root.position.set(bike.landing.x, bike.landing.y + 0.02, 0); ghost.root.rotation.z = bike.landing.angle;
-    ghost.mat.emissiveColor.copyFrom(ok ? BLACK : HAZARD);
-    if (!ok && !bike.landing.bad) ask = mis > 0 ? -1 : 1;
-  }
-  ghost.mat.alpha = 0.26 * ghost.a;
-  // spell the key out only until the idea has landed a few times
-  tiltPrompt.style.opacity = ask && cleans < 3 && slow < 0.8 ? '1' : '0';
-  if (ask) tiltPrompt.textContent = ask < 0 ? (MOBILE ? 'BRAKE  ▼ NOSE' : 'S  ▼ NOSE') : (MOBILE ? 'GAS  ▲ NOSE' : 'W  ▲ NOSE');
-  hush.style.opacity = String((1 - slow) * 0.9);
-  shake *= Math.exp(-dt * 7); punch *= Math.exp(-dt * 4);
+  shake *= Math.exp(-dt * 7);
 }
-const HAZARD = Color3.FromHexString('#ff2e2e'), NO_LEAN = { right: false, left: false, brake: false };
 
 const JUMP = 5.7;   // m/s: a natural hop (~1.3 m). fast bikes jump FAR, not high — bridges the gap with a forgiving window
 function stepBike(dt, input) {
@@ -408,8 +371,6 @@ function stepBike(dt, input) {
     } else { bike.inFord = false; bike.fordStallT = 0; }
     if (wz && wz.type === 'gap' && bike.y < wz.waterY) { respawn('DROWNED'); return; }
   } else {
-    const rot = (input.left ? 1 : 0) - (input.right ? 1 : 0);
-    bike.pitch += rot * 2.6 * dt;
     bike.vy -= G * dt;
     bike.x += bike.vx * dt; bike.y += bike.vy * dt;
     if (wz && bike.y < wz.waterY) { respawn('DROWNED'); return; }
@@ -461,22 +422,19 @@ function creepBike(dt) {
 
 // render sync: the mesh follows an interpolated position so motion stays smooth
 // regardless of how many fixed physics steps a given render frame consumed.
-function syncModel(x, y, pitch, bump, wheel, lift = 0) {
-  // a wheelie pivots on the rear tyre, not on the middle of the bike
-  const a = pitch + lift, k = 0.69;
-  model.position.set(x + k * (Math.cos(a) - Math.cos(pitch)), y + 0.02 + bump + k * (Math.sin(a) - Math.sin(pitch)), 0);
-  model.rotationQuaternion = Quaternion.RotationYawPitchRoll(0, 0, a);
+function syncModel(x, y, pitch, bump, wheel) {
+  model.position.set(x, y + 0.02 + bump, 0);
+  model.rotationQuaternion = Quaternion.RotationYawPitchRoll(0, 0, pitch);
   if (wheelF) wheelF.rotation.z = wheel;
   if (wheelR) wheelR.rotation.z = wheel;
 }
 
 // ---------- input ----------
-const input = { throttle: false, brake: false, left: false, right: false };
+const input = { throttle: false, brake: false };
 let jumpRequested = false;
-const KEYMAP = { w: 'throttle', arrowup: 'throttle', s: 'brake', arrowdown: 'brake', a: 'left', arrowleft: 'left', d: 'right', arrowright: 'right' };
+const KEYMAP = { w: 'throttle', arrowup: 'throttle', s: 'brake', arrowdown: 'brake' };
 window.addEventListener('keydown', (e) => {
   const k = KEYMAP[e.key.toLowerCase()];
-  if (!e.repeat && (k === 'throttle' || e.key === ' ')) wantRespawn = true;   // only counts while wrecked
   if (k) { input[k] = true; e.preventDefault(); }   // take-off (stage → racing) is handled in frame() so a held W launches at GO too
   if (e.key === ' ') { if (!e.repeat) jumpRequested = true; e.preventDefault(); }   // Space = hop the bike
   if (e.key.toLowerCase() === 'r') resetMission();
@@ -490,7 +448,6 @@ const hud = {
   state: document.getElementById('state'), dist: document.getElementById('dist'), msg: document.getElementById('msg'),
 };
 const hintEl = document.getElementById('hint');
-if (TRIALS && hintEl) hintEl.textContent = 'W gas · S brake · A/D lean · Space hop · in the air: W nose up · S nose down'; if (TRIALS && hintEl) hintEl.style.whiteSpace = 'nowrap';
 let titleEl = null;
 function showTitle(title, subtitle) {
   if (!titleEl) {
@@ -520,14 +477,6 @@ const jumpPrompt = document.createElement('div');
 jumpPrompt.style.cssText = 'position:fixed;left:50%;top:24%;transform:translateX(-50%);font-family:monospace;font-size:22px;font-weight:700;letter-spacing:0.15em;color:#ff2e2e;z-index:6;pointer-events:none;opacity:0;transition:opacity 0.12s;';
 jumpPrompt.textContent = MOBILE ? '▲ JUMP ▲' : '▲ SPACE ▲';
 document.body.appendChild(jumpPrompt);
-// which way to tilt, shown during a jump until the player has got the hang of it
-const tiltPrompt = document.createElement('div');
-tiltPrompt.style.cssText = 'position:fixed;left:50%;top:22%;transform:translateX(-50%);font-family:monospace;font-size:24px;font-weight:700;letter-spacing:0.12em;color:#ff2e2e;z-index:6;pointer-events:none;opacity:0;transition:opacity 0.1s;white-space:pre;';
-document.body.appendChild(tiltPrompt);
-// slow motion bleaches the edges of the frame so the eye stays on the bike
-const hush = document.createElement('div');
-hush.style.cssText = 'position:fixed;inset:0;z-index:3;pointer-events:none;opacity:0;background:radial-gradient(ellipse at 45% 58%,rgba(255,255,255,0) 32%,rgba(255,255,255,0.92) 100%);';
-document.body.appendChild(hush);
 const gapZones = L.waterZones.filter((w) => w.type === 'gap');
 
 // pulsating "W" throttle prompt for the rolling start (hidden once the player throttles)
@@ -567,7 +516,7 @@ let started, finished, ended, elapsed, bonusEarned, timeLeft, finalTime, passed,
 let raceState, finishT, countT;
 function resetMission() {
   bike.reset();
-  if (TRIALS) { trials.reset(); restoreModel(); debris.clear(); crashes = cleans = jumps = 0; slow = 1; wasSlow = false; }
+  if (TRIALS) { trials.restart(); restoreModel(); debris.clear(); for (const w of loose) { w.live = false; w.m.setEnabled(false); } crashes = 0; slow = 1; }
   prev = null;
   bike.x = startX - APPROACH_D; bike.v = V0;   // spawn far down the track; roll-in decelerates to the line by GO
   lastCP = startX;
@@ -645,7 +594,7 @@ function updateMission(dt) {
       const prev = parseFloat(localStorage.getItem(BEST_KEY) || 'Infinity');
       const isBest = finalTime < prev; if (isBest) localStorage.setItem(BEST_KEY, finalTime.toFixed(2));
       const medal = medalFor(finalTime);
-      setResultMsg(`${medal}   ${fmt(finalTime)}\nbest ${fmt(Math.min(finalTime, prev))}${isBest ? '  ★ new' : ''}${TRIALS ? `\nclean landings ${cleans}/${jumps}   crashes ${crashes}` : ''}`, 'RIDE AGAIN');
+      setResultMsg(`${medal}   ${fmt(finalTime)}\nbest ${fmt(Math.min(finalTime, prev))}${isBest ? '  ★ new' : ''}${TRIALS ? `\n${crashes ? `crashes ${crashes}` : 'no crashes'}` : ''}`, 'RIDE AGAIN');
     } else if (timeLeft <= 0) {
       ended = true; timeLeft = 0; raceState = 'timeup';
       setResultMsg('TIME UP\nyou ran out of time', 'RETRY');
@@ -725,10 +674,7 @@ function updateCamera(dt) {
   // (anchor === renderX the instant it crosses, so nothing jumps when W is pressed).
   const anchorX = raceState === 'stage' ? Math.max(startX, renderX) : renderX;
   const s01 = Math.min(1, bike.v / 32);
-  const { dist: d0, height, look, fov: fov0 } = chasePose(s01);
-  // slow motion leans in; a clean landing kicks the lens wide for a moment
-  const hushK = TRIALS && !bike.dead ? (1 - slow) / (1 - AIR_SLOW) : 0, landX = hushK && bike.landing ? Math.min(7, Math.max(0, bike.landing.x - renderX)) : 0;
-  const dist = d0 - hushK * 1.5 - (bike.dead ? 1.6 : 0), lookAhead = look + (landX * 0.35) * hushK, fov = fov0 - hushK * 2 + punch * 6;
+  const { dist, height, look: lookAhead, fov } = chasePose(s01);
   const focusTarget = Math.max(renderY, profile(anchorX));
   camFocusY += (focusTarget - camFocusY) * Math.min(1, dt * 6);
   camPos.copyFrom(Vector3.Lerp(camPos, new Vector3(anchorX - 0.5, camFocusY + height, dist), 1 - Math.exp(-dt * 6)));
@@ -751,20 +697,19 @@ scene.onBeforeRenderObservable.add(() => {
 });
 
 // ---------- loop ----------
-const NO_INPUT = { throttle: false, brake: true, left: false, right: false };
-const FULL = { throttle: true, brake: false, left: false, right: false };     // finish outro: auto-ride off
+const NO_INPUT = { throttle: false, brake: true };
+const FULL = { throttle: true, brake: false };     // finish outro: auto-ride off
 const PHYS_DT = 1 / 120;
 let acc = 0, prev = null;       // prev: the physics state before the latest step, for smooth drawing between steps
 let renderX = startX - APPROACH_D, renderY = 0;    // interpolated render position (mesh + camera track this)
-const shot = () => ({ x: bike.x, y: bike.y, p: bike.pitch, b: bike.bump, w: bike.wheelAngle, l: bike.lift || 0 });
+const shot = () => ({ x: bike.x, y: bike.y, p: bike.pitch, b: bike.bump, w: bike.wheelAngle });
 function frame(dt) {
   updateSlow(dt);
   const wdt = TRIALS ? dt * slow : dt;              // world time: slow motion slows the clock too
   if (TRIALS && bike.dead) {
     deadT += dt;
-    if (raceState === 'racing' && (deadT > 1.35 || (wantRespawn && deadT > 0.4))) trialsRespawn();
+    if (raceState === 'racing' && deadT > WRECK_T) trialsRespawn();
   }
-  if (!bike.dead) wantRespawn = false;
   updateMission(wdt);                                // advance countdown / race state / HUD first
   if (raceState === 'stage' && input.throttle) raceState = 'racing';   // hit or hold W → take off (works through GO)
   if (raceState === 'finish') finishT += dt;
@@ -783,7 +728,7 @@ function frame(dt) {
     // refresh rate, including slow motion where many frames contain no physics step at all
     while (acc >= PHYS_DT) {
       prev = shot();
-      if (TRIALS) { trials.step(PHYS_DT, drive, jumpRequested, !racing); jumpRequested = false; bike.wheelAngle -= ((bike.grounded ? bike.v : bike.vx) / WHEEL_RADIUS + bike.spin * 30) * PHYS_DT; }
+      if (TRIALS) { trials.step(PHYS_DT, drive, jumpRequested); jumpRequested = false; bike.wheelAngle -= ((bike.grounded ? bike.v : bike.vx) / WHEEL_RADIUS) * PHYS_DT; }
       else stepBike(PHYS_DT, drive);
       acc -= PHYS_DT;
     }
@@ -791,19 +736,19 @@ function frame(dt) {
     const mix = (k) => o[k] + (cur[k] - o[k]) * q;
     const rX = mix('x'), rY = mix('y');
     renderX = rX; renderY = rY;
-    syncModel(rX, rY, mix('p'), mix('b'), mix('w'), mix('l'));
+    syncModel(rX, rY, mix('p'), mix('b'), mix('w'));
   }
   L.update(wdt, renderX);
   if (TRIALS) {
     updateTrialsFx(dt, wdt);
     dust.updateSpeed = splash.updateSpeed = 0.02 * slow;
-    sfx.ride({ v: bike.v || bike.vx, air: !bike.grounded, surface: L.surfNameAt(bike.x), spin: bike.dead ? 0 : bike.spin, slow, on: raceState !== 'timeup' && !resultShown && !bike.dead });
+    sfx.ride({ v: bike.v || bike.vx, air: !bike.grounded, surface: L.surfNameAt(bike.x), on: raceState !== 'timeup' && !resultShown && !bike.dead });
   }
   updateAudio(bike.v, bike.grounded, raceState !== 'timeup' && !resultShown);
   const surf = surfaceAt(bike.x);
   const loose = surf.bump > 0.02 || surf.drag > 1 || surf.grip < 0.75 ? 1 : 0.25;
   dust.emitter.copyFromFloats(bike.x - 0.45, bike.y + 0.12, 0);
-  dust.emitRate = (riding && bike.grounded && bike.v > 4 && !bike.inFord) ? Math.min(220, bike.v * 9 * loose) + (bike.spin || 0) * 160 : 0;
+  dust.emitRate = (riding && bike.grounded && bike.v > 4 && !bike.inFord) ? Math.min(220, bike.v * 9 * loose) : 0;
   const wzs = waterAt(bike.x);
   if (riding && wzs && wzs.type === 'ford' && bike.grounded && bike.v > 2) {
     splash.emitter.copyFromFloats(bike.x + 0.35, wzs.waterY + 0.1, 0);
@@ -813,8 +758,8 @@ function frame(dt) {
   }
   speedLines.style.opacity = riding && !bike.dead ? String(Math.max(0, Math.min(0.26, (bike.v - 11) / 20)) * slow) : '0';
   let nearGap = false;
-  for (const gp of gapZones) if (bike.x > gp.x0 - 9 && bike.x < gp.x0 + 1 && bike.grounded) nearGap = true;
-  jumpPrompt.style.opacity = (racing && nearGap && !TRIALS) ? '1' : '0';
+  for (const gp of gapZones) if (bike.x > gp.x0 - (TRIALS ? TUNE.EARLY : 9) && bike.x < gp.x0 + 1 && bike.grounded) nearGap = true;
+  jumpPrompt.style.opacity = (racing && nearGap) ? '1' : '0';
   // pulsating "W" throttle prompt: flashes through the whole post-GO creep until the player takes off
   const showW = raceState === 'stage';
   if (showW) {
@@ -881,7 +826,7 @@ document.body.appendChild(speedLines);
 window.__nx = {
   scene, camera, engine, bike, input, L,
   advance: (sec) => { const n = Math.round(sec / PHYS_DT); for (let i = 0; i < n; i++) frame(PHYS_DT); },
-  trials, slow: () => slow, stats: () => ({ crashes, cleans, jumps }),
+  trials, slow: () => slow, stats: () => ({ crashes }),
   state: () => ({ raceState, elapsed, timeLeft, bonusEarned, finished, ended, x: bike.x }),
 };
 
@@ -904,7 +849,6 @@ if (MOBILE) {
     #touch .go  { border-color:#ff2e2e; color:#ff2e2e; }   /* throttle = the hero call-to-action */
     #touch #tThrottle { right:calc(env(safe-area-inset-right,0px) + 4vmin); bottom:9vmin; }
     #touch #tJump     { left:calc(env(safe-area-inset-left,0px) + 4vmin);  bottom:9vmin; }
-    #touch #tBrake    { left:calc(env(safe-area-inset-left,0px) + 27vmin); bottom:9vmin; }
     #touch #tRestart  { bottom:calc(env(safe-area-inset-bottom,0px) + 3vmin); left:calc(50% - 4.5vmin);
       width:9vmin; height:9vmin; font-size:5vmin; }
     /* the ⟳ glyph carries its own top-heavy metrics — nudge it to sit dead-centre in the circle */
@@ -915,7 +859,7 @@ if (MOBILE) {
   pad.id = 'touch';
   pad.innerHTML =
     `<div class="btn lg go" id="tThrottle">GAS</div>
-     <div class="btn lg" id="tJump">JUMP</div>${TRIALS ? '<div class="btn lg" id="tBrake">BRAKE</div>' : ''}
+     <div class="btn lg" id="tJump">JUMP</div>
      <div class="btn" id="tRestart"><span>&#8635;</span></div>`;
   document.body.appendChild(pad);
 
@@ -927,9 +871,8 @@ if (MOBILE) {
     el.addEventListener('pointerup', up);
     el.addEventListener('pointercancel', up);
   };
-  if (TRIALS) hold('#tBrake', () => { input.brake = true; }, () => { input.brake = false; });
-  hold('#tThrottle', () => { input.throttle = true; wantRespawn = true; }, () => { input.throttle = false; });
-  hold('#tJump', () => { jumpRequested = true; wantRespawn = true; }, () => {});
+  hold('#tThrottle', () => { input.throttle = true; }, () => { input.throttle = false; });
+  hold('#tJump', () => { jumpRequested = true; }, () => {});
   pad.querySelector('#tRestart').addEventListener('pointerdown', (e) => { e.preventDefault(); resetMission(); });
   // tapping the results card also restarts on touch; hide the keyboard hint too
   hud.msg.style.pointerEvents = 'auto';

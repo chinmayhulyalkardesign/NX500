@@ -37,11 +37,12 @@ export function createRiderRig(mesh, scene) {
       hit *= Math.exp(-dt * 7);
       let t;
       if (s.air) {
-        const up = s.tilt;            // + pulling the nose up: weight back and arms long; - pushes over the bars
-        t = { x: -0.07 - up * 0.10, y: 0.13, lean: 0.02 + up * 0.20, head: -s.pitch * 0.5 - up * 0.08 };
+        // stand on the pegs; weight goes back on the way up and forward on the way down
+        const up = Math.max(-1, Math.min(1, s.pitch * 2));
+        t = { x: -0.07 - up * 0.05, y: 0.13, lean: 0.02 + up * 0.08, head: -s.pitch * 0.5 };
       } else {
         const climb = Math.max(0, s.slope);
-        t = { x: climb * 0.35 + s.lean * 0.10 - s.brake * 0.05, y: 0.02 + s.lift * 0.10 + s.rough * 0.05, lean: -climb * 0.9 - s.lean * 0.24 - s.speed * 0.16 + s.brake * 0.14 - s.lift * 0.25, head: -s.pitch * 0.35 + s.speed * 0.10 - s.lift * 0.4 };
+        t = { x: climb * 0.35 - s.brake * 0.05, y: 0.02 + s.rough * 0.05 - s.crouch * 0.09, lean: -climb * 0.9 - s.crouch * 0.22 - s.speed * 0.16 + s.brake * 0.14, head: -s.pitch * 0.35 + s.speed * 0.10 };
       }
       t.y -= hit * 0.17; t.lean -= hit * 0.26; t.head += hit * 0.15;
       const h = Math.min(dt, 1 / 30);
