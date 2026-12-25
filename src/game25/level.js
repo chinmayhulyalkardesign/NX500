@@ -96,12 +96,51 @@ export const LEG_GHATS = {
   name: 'INTO THE GHATS',
   subtitle: 'TAMHINI · TIME ATTACK',
   timeLimit: 38,
-  medal: { gold: 44, silver: 52 },
+  medal: { gold: 28.5, silver: 33 },   // measured: ~27s for four clean landings, 30-36s for a scrappy run
   // its own clip cut from the track's own breakdown (93-103s of the source) — the quietest
   // treble and most bass-forward stretch in the whole song, a real mood shift rather than a
   // trick; nudged slightly slower still and ducked a touch further back in the mix
   bgm: { src: '/audio/bgm-ghats.mp3', rate: 0.95, volume: 0.25 },
+  rules: 'trials',        // crashes, landings, wheelies and slow motion in the air: see trials.js
   segments: [
+    { type: 'flat', len: 36, surface: 'tarmac' },
+    { type: 'rollers', len: 20, surface: 'gravel', amp: 0.22 },
+    // 1. first flight: a kicker onto a downslope. Nothing to fall into, only a landing to learn.
+    { type: 'ramp', len: 10, surface: 'wet_tarmac', rise: 1.3 },
+    { type: 'descent', len: 26, surface: 'gravel', drop: 3.4 },
+    { type: 'flat', len: 18, surface: 'gravel' },
+    { type: 'checkpoint', bonus: 6 },
+    // 2. the long grade: an open throttle lifts the front wheel, leaning on it spins the rear
+    { type: 'climb', len: 46, surface: 'wet_tarmac', rise: 8.6 },
+    { type: 'flat', len: 12, surface: 'wet_tarmac' },
+    { type: 'checkpoint', bonus: 6 },
+    // 3. first washout: now the same jump has a hole under it
+    { type: 'flat', len: 24, surface: 'wet_tarmac' },
+    { type: 'ramp', len: 9, surface: 'wet_tarmac', rise: 1.3 },
+    { type: 'gap', len: 10, pit: 5, surface: 'gravel' },
+    { type: 'flat', len: 8, surface: 'gravel' },
+    { type: 'descent', len: 24, surface: 'gravel', drop: 3.6 },
+    { type: 'flat', len: 20, surface: 'gravel' },
+    { type: 'checkpoint', bonus: 6 },
+    // 4. steeper grade straight into the twist: this landing runs uphill, so keep the nose up
+    { type: 'climb', len: 26, surface: 'wet_tarmac', rise: 5.2 },
+    { type: 'flat', len: 24, surface: 'wet_tarmac' },
+    { type: 'ramp', len: 9, surface: 'wet_tarmac', rise: 1.4 },
+    { type: 'gap', len: 13, pit: 7, surface: 'gravel' },
+    { type: 'climb', len: 26, surface: 'gravel', rise: 5.0 },
+    { type: 'flat', len: 16, surface: 'wet_tarmac' },
+    { type: 'checkpoint', bonus: 6 },
+    // 5. off the top: the biggest air of the leg, down onto a steep far side
+    { type: 'flat', len: 14, surface: 'wet_tarmac' },
+    { type: 'ramp', len: 10, surface: 'wet_tarmac', rise: 1.7 },
+    { type: 'descent', len: 44, surface: 'gravel', drop: 11 },
+    { type: 'flat', len: 60, surface: 'tarmac' },
+    { type: 'finish' },
+  ],
+};
+
+// the original Ghats track, kept for the Full Run, which still rides by the original rules
+const GHATS_CLASSIC = [
     { type: 'flat', len: 34, surface: 'tarmac' },          // start pad (extended)
     { type: 'rollers', len: 20, surface: 'gravel', amp: 0.4 },   // kept under the natural-launch threshold even at speed —
     { type: 'checkpoint', bonus: 6 },                            // a checkpoint sits right after it, must stay grounded
@@ -119,8 +158,7 @@ export const LEG_GHATS = {
     { type: 'rollers', len: 26, surface: 'gravel', amp: 0.4 },        // new: the descent settles into loose gravel switchbacks
     { type: 'flat', len: 46, surface: 'tarmac' },            // the road dries out — sprint to the line (extended)
     { type: 'finish' },
-  ],
-};
+  ];
 
 // ---------- down into the valley (Mulshi) ----------
 export const LEG_VALLEY = {
@@ -214,7 +252,7 @@ export const LEG_FULL = {
   medal: { gold: 152, silver: 174 },   // gold = the sum of all four legs' own gold times — true
                                         // back-to-back perfect play, not a discount
   bgm: { src: '/audio/bgm-full.mp3', rate: 1.0, volume: 0.30 },   // a dedicated track (196s — longer than the run itself, so it rarely even needs to loop), fade baked in for a clean loop point on runs that do outlast it
-  segments: chainLegs(LEG_PUNE, LEG_GHATS, LEG_VALLEY, LEG_KAAS),
+  segments: chainLegs(LEG_PUNE, { ...LEG_GHATS, segments: GHATS_CLASSIC }, LEG_VALLEY, LEG_KAAS),
 };
 
 const DX = 0.5;

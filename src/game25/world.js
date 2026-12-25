@@ -125,7 +125,7 @@ export function buildLevel(scene, shadows, leg, { mobile = false } = {}) {
   const meander = (w, z) => { const a = Math.max(0, Math.abs(z) - 4); return Math.sin(a * 0.075 + w.seed) * Math.min(13, a * 0.42) - Math.sin(w.seed) * Math.min(13, a * 0.42) * 0.6; };
   const riverY = (w, z) => {
     if (z > 0) return w.waterY - at(w.mid).front * 0.8 * ss(z, 5, 16);
-    const lk = lakeAt(w.mid); return lk ? lerp(w.waterY, lk.y, ss(-z, 9, 21)) : w.waterY;
+    const lk = lakeAt(w.mid); return lk ? lerp(w.waterY, lk.y, ss(-z, 9, 21)) : w.waterY - (at(w.mid).wall ? 13 * ss(-z, 9, 34) : 0);   // ghat streams tumble away down the slope
   };
   const inChannel = (x, z, pad = 0) => waterZones.some((w) => Math.abs(x - w.mid - meander(w, z)) < w.half + w.soft + pad);
 
@@ -597,5 +597,6 @@ export function buildLevel(scene, shadows, leg, { mobile = false } = {}) {
   };
   const atmosphereAt = (x) => { const [a, b, t] = mixAt(x); return { fogStart: lerp(a.fog[0], b.fog[0], t), fogEnd: lerp(a.fog[1], b.fog[1], t), haze: hazeAt(x) }; };
 
-  return { ...L, checkMarkers, startLamps, lampOnMat, lampOffMat, update, atmosphereAt, groundLine: (x) => sample(S, x) };
+  return { ...L, checkMarkers, startLamps, lampOnMat, lampOffMat, update, atmosphereAt, groundLine: (x) => sample(S, x),
+    groundAt: (x, z) => (Math.abs(z) < 3 ? profile(x) : land(x, z)) };
 }
