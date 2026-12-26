@@ -28,19 +28,50 @@ const BIOMES = {
   // Konkan: coconut palms, backwater opening to the sea, boats, jetties, low headlands
   creeks: { tint: [0.985, 0.995, 1.0], ground: 0.91, rock: 0.60, leaf: 0.45, fog: [70, 380], back: 0.6, front: 1.8, relief: 1.2, wall: 0, terrace: 0, lake: 1,
     ridge: [0, 9, 15, 19], shape: 'head', acacia: 0, tree: 3, palm: 20, bamboo: 0, rocks: 9, bush: 16, grass: 60, huts: 2.2, temple: 0.3, turbines: 0, parapet: 0, falls: 0, mist: 0.1 },
+
+  // ---- K2K: the length of India ----
+  // Kashmir: snow peaks, pines, poplars, a road cut into the mountain
+  himalaya: { tint: [0.97, 0.985, 1.0], ground: 0.93, rock: 0.50, leaf: 0.36, fog: [40, 250], back: 7, front: 9, relief: 5, wall: 4, terrace: 0, lake: 0,
+    ridge: [22, 48, 74, 96], shape: 'alp', snow: 0.5, pine: 34, poplar: 5, rocks: 16, bush: 10, grass: 30, huts: 0.8, parapet: 1, mist: 0.5 },
+  // Punjab: flat wheat, poplar windbreaks, farmhouses
+  punjab: { tint: [1.0, 0.99, 0.955], ground: 0.92, rock: 0.66, leaf: 0.52, fog: [60, 300], back: 0.2, front: 0.8, relief: 0.3, wall: 0, terrace: 0, lake: 0,
+    ridge: [1.5, 3, 4, 5], shape: 'hill', crop: 520, poplar: 11, tree: 3, bush: 8, grass: 40, huts: 1.6, parapet: 0, mist: 0.4 },
+  // Delhi, Bengaluru: towers in haze, street lamps
+  city: { tint: [0.99, 0.985, 0.98], ground: 0.84, rock: 0.62, leaf: 0.46, fog: [35, 210], back: 0.3, front: 0.8, relief: 0.2, wall: 0, terrace: 0, lake: 0,
+    ridge: [3, 5, 7, 8], shape: 'hill', tower: 11, tree: 5, bush: 12, grass: 10, huts: 1.2, lamp: 1, parapet: 0, mist: 0.5 },
+  // Chambal and Bundelkhand: clay badlands, forts, thorn scrub
+  chambal: { tint: [1.0, 0.975, 0.94], ground: 0.86, rock: 0.58, leaf: 0.52, fog: [60, 320], back: 4, front: 5, relief: 8, wall: 0, terrace: 0, lake: 0,
+    ridge: [9, 17, 24, 30], shape: 'mesa', acacia: 11, rocks: 16, bush: 14, grass: 45, huts: 0.6, temple: 0.5, parapet: 0, mist: 0.1 },
+  // Satpura and the southern ghats: deep sal forest
+  satpura: { tint: [0.97, 0.995, 0.97], ground: 0.82, rock: 0.52, leaf: 0.38, fog: [35, 220], back: 5, front: 4, relief: 4, wall: 0, terrace: 0, lake: 0,
+    ridge: [16, 28, 40, 50], shape: 'hill', tree: 52, bamboo: 9, rocks: 10, bush: 34, grass: 70, parapet: 0, mist: 0.8 },
+  // Telangana and Rayalaseema: stacked granite boulders, wind farms
+  telangana: { tint: [1.0, 0.98, 0.955], ground: 0.87, rock: 0.55, leaf: 0.52, fog: [60, 330], back: 1.5, front: 2, relief: 2, wall: 0, terrace: 0, lake: 0,
+    ridge: [8, 15, 21, 26], shape: 'mesa', stack: 6, acacia: 6, palm: 1.5, rocks: 26, bush: 12, grass: 60, huts: 0.7, turbines: 1, parapet: 0, mist: 0.15 },
+  // Tamil Nadu: paddy, palmyra, tall temple towers
+  tamil: { tint: [0.985, 1.0, 0.97], ground: 0.89, rock: 0.58, leaf: 0.46, fog: [55, 300], back: 0.4, front: 1.4, relief: 1, wall: 0, terrace: 0.6, lake: 0,
+    ridge: [4, 12, 22, 30], shape: 'hill', palm: 15, crop: 260, gopuram: 0.8, tree: 5, rocks: 6, bush: 14, grass: 60, huts: 2, parapet: 0, mist: 0.4 },
+  // the cape: three seas
+  cape: { tint: [0.985, 0.995, 1.0], ground: 0.92, rock: 0.58, leaf: 0.45, fog: [70, 380], back: 0.4, front: 1.8, relief: 1, wall: 0, terrace: 0, lake: 1,
+    ridge: [0, 3, 5, 6], shape: 'head', palm: 22, rocks: 14, bush: 12, grass: 50, huts: 1.8, gopuram: 0.3, turbines: 1, parapet: 0, mist: 0.1 },
 };
-const NUM = ['ground', 'rock', 'leaf', 'back', 'front', 'relief', 'wall', 'terrace', 'lake', 'mist'];
+// anything a place doesn't mention, it doesn't have
+for (const b of Object.values(BIOMES)) for (const k of ['acacia', 'tree', 'palm', 'bamboo', 'rocks', 'bush', 'grass', 'huts', 'temple', 'turbines', 'falls', 'pine', 'poplar', 'crop', 'tower', 'lamp', 'stack', 'gopuram', 'snow']) b[k] ??= 0;
+const SEA = new Set(['creeks', 'cape']);
+const NUM = ['ground', 'rock', 'leaf', 'back', 'front', 'relief', 'wall', 'terrace', 'lake', 'mist', 'snow'];
 
 // road surfaces have to be readable at speed: each gets its own value AND its own pattern
 const ROAD = { tarmac: 0.60, wet_tarmac: 0.43, gravel: 0.76, broken: 0.64, sand: 0.95, mud: 0.34, wood: 0.70, water: 0.50 };
 const ROAD_W = 2.7;      // half width
-const APRON = 210;       // scenery carries on past both ends for the roll-in and the ride-off
+const APRON_FULL = 210;       // scenery carries on past both ends for the roll-in and the ride-off
 const BLEND = 26;        // metres over which one place becomes the next (full run)
 
-export function buildLevel(scene, shadows, leg, { mobile = false } = {}) {
+export function buildLevel(scene, shadows, leg, { mobile = false, apron = APRON_FULL, seed = 2025 } = {}) {
+  const APRON = apron;
+  const before = { m: new Set(scene.meshes), t: new Set(scene.transformNodes), x: new Set(scene.textures), a: new Set(scene.materials) };
   const L = computeLevel(leg);
-  const { startX, finishX, profile, surfNameAt, waterZones, checkpoints, marks, biomes } = L;
-  const rng = mulberry32(2025);
+  const { startX, finishX, profile, surfNameAt, waterZones, checkpoints, obstacles, marks, biomes } = L;
+  const rng = mulberry32(seed);
   const X0 = startX - APRON, X1 = finishX + APRON;
   const detail = mobile ? 0.55 : 1;
 
@@ -51,12 +82,14 @@ export function buildLevel(scene, shadows, leg, { mobile = false } = {}) {
     return m;
   };
   const RED = Color3.FromHexString('#ff2e2e');
+  const lampMat = new StandardMaterial('lampGlow', scene); lampMat.disableLighting = true; lampMat.backFaceCulling = false; lampMat.specularColor = Color3.Black(); lampMat.emissiveColor = new Color3(0.3, 0.3, 0.31);
   const redMat = flat('red', RED); redMat.emissiveColor = RED.scale(0.25);
   const blackMat = flat('black', Color3.FromHexString('#17181a'));
   const landMat = flat('land', Color3.White()); landMat.backFaceCulling = false;
+  const glows = [];                 // unlit materials, dimmed by hand as night falls
   const unlit = (name) => {
     const m = new StandardMaterial(name, scene);
-    m.disableLighting = true; m.emissiveColor = Color3.White(); m.specularColor = Color3.Black(); m.backFaceCulling = false;
+    m.disableLighting = true; m.emissiveColor = Color3.White(); m.specularColor = Color3.Black(); m.backFaceCulling = false; glows.push(m);
     return m;
   };
 
@@ -113,7 +146,7 @@ export function buildLevel(scene, shadows, leg, { mobile = false } = {}) {
     let y = Infinity;
     for (let x = a; x < z; x += 1) y = Math.min(y, sample(S, x) - 1.1);
     for (const w of waterZones) if (w.x0 >= a && w.x1 <= z) y = Math.min(y, w.waterY);
-    lakes.push({ x0: a, x1: z, y, sea: b.id === 'creeks' });
+    lakes.push({ x0: a, x1: z, y, sea: SEA.has(b.id) });
   });
   const lakeAt = (x) => lakes.find((l) => x >= l.x0 - BLEND && x <= l.x1 + BLEND);
 
@@ -154,7 +187,7 @@ export function buildLevel(scene, shadows, leg, { mobile = false } = {}) {
   const CH = 48, chunks = new Map();
   const chunk = (x) => {
     const k = Math.floor((x - X0) / CH);
-    if (!chunks.has(k)) chunks.set(k, { land: new Geo(rng), road: new Geo(rng), props: new Geo(rng) });
+    if (!chunks.has(k)) chunks.set(k, { land: new Geo(rng), road: new Geo(rng), props: new Geo(rng), lamps: new Geo(rng) });
     return chunks.get(k);
   };
 
@@ -301,6 +334,7 @@ export function buildLevel(scene, shadows, leg, { mobile = false } = {}) {
   // ---------- planting ----------
   const propsAt = (x) => chunk(Math.min(X1 - 1, Math.max(X0, x))).props;
   const leafAt = (x, z) => at(x).leaf * (0.86 + 0.28 * rng()) + ss(-z, 14, 70) * 0.16;   // paler with distance
+  const lampsAt = (x) => chunk(Math.min(X1 - 1, Math.max(X0, x))).lamps;
   const branch = (g, p, q, r, col) => g.beam(p, q, r, r * 0.6, col);
   const make = {
     tree(x, z, y, T) {
@@ -335,6 +369,42 @@ export function buildLevel(scene, shadows, leg, { mobile = false } = {}) {
         for (let k = 0; k < 5; k++) { const t = rng(), q = [lerp(m[0], e[0], t), lerp(m[1], e[1], t), lerp(m[2], e[2], t)], r = rng() * 6.283; g.tri(q, [q[0] + Math.cos(r) * 0.8, q[1] - 0.35, q[2] + Math.sin(r) * 0.5], [q[0] + Math.cos(r + 0.5) * 0.5, q[1] - 0.05, q[2] + Math.sin(r + 0.5) * 0.4], g.jit(grey(v, T), 0.1), [q[0], q[1] - 3, q[2]]); }
       }
     },
+    pine(x, z, y, T) {
+      const g = propsAt(x), h = 4 + rng() * 5, v = leafAt(x, z), n = 4;
+      g.beam([x, y - 0.4, z], [x, y + h * 0.3, z], 0.14, 0.12, grey(v * 0.6, T));
+      for (let i = 0; i < n; i++) {
+        const y0 = y + h * (0.16 + i * 0.2), r = h * 0.21 * (1 - i * 0.2), top = [x, y0 + h * 0.36, z], o = rng() * 6;
+        for (let k = 0; k < 6; k++) { const a = o + k * 1.0472, b = a + 1.0472, p = [x + Math.cos(a) * r, y0, z + Math.sin(a) * r], q = [x + Math.cos(b) * r, y0, z + Math.sin(b) * r]; g.tri(p, q, top, g.jit(grey(rng() < 0.3 ? Math.min(1, v + 0.45) : v, T), 0.06), [x, y0, z]); }   // some faces hold snow
+      }
+    },
+    poplar(x, z, y, T) {
+      const s = 1 + rng() * 0.3;
+      for (let k = 0; k < 4; k++) { const px = x + k * 2.6, yy = land(px, z), g = propsAt(px), v = leafAt(px, z), h = 7 * s + rng(); g.beam([px, yy - 0.3, z], [px, yy + h * 0.4, z], 0.12, 0.1, grey(v * 0.65, T)); g.blob(px, yy + h * 0.6, z, 0.75, h * 0.42, 0.75, grey(v, T), 0.12); }
+    },
+    crop(x, z, y, T) {
+      const g = propsAt(x), v = 0.72 + rng() * 0.16;
+      for (let k = 0; k < 3; k++) { const a = x + (k - 1) * 0.3, h = 0.5 + rng() * 0.28; g.tri([a - 0.13, y - 0.05, z], [a + 0.13, y - 0.05, z], [a + (rng() - 0.3) * 0.2, y + h, z], grey(v * (0.9 + rng() * 0.2), T), [a, y, z - 1]); }
+    },
+    stack(x, z, y, T) {
+      const g = propsAt(x), v = at(x).rock, s = 1.2 + rng() * 1.6; let yy = y;
+      for (let k = 0; k < 3; k++) { const r = s * (1 - k * 0.24); g.blob(x + (rng() - 0.5) * r * 0.6, yy + r * 0.62, z, r * 1.25, r * 0.8, r, grey(v * (1 + k * 0.1), T), 0.14); yy += r * 1.25; }
+      for (let k = 0; k < 4; k++) { const r = s * (0.4 + rng() * 0.5); g.blob(x + (rng() - 0.5) * s * 5, y + r * 0.4, z + (rng() - 0.5) * 3, r * 1.2, r * 0.8, r, grey(v, T), 0.16); }
+    },
+    tower(x, z, y, T) {
+      const g = propsAt(x), lm = lampsAt(x), w = 5 + rng() * 5, d = 5 + rng() * 3, floors = 4 + Math.floor(rng() * rng() * 16 + ss(-z, 20, 60) * 5), h = floors * 1.5, v = 0.58 + rng() * 0.22 + ss(-z, 20, 70) * 0.1;
+      g.box(x, y + h / 2 - 1, z, w, h + 2, d, grey(v, T)); g.box(x + (rng() - 0.5) * w * 0.4, y + h + 0.6, z, w * 0.3, 1.4, d * 0.4, grey(v * 0.85, T));
+      const cols = Math.floor(w / 1.25);
+      for (let f = 0; f < floors; f++) for (let c = 0; c < cols; c++) {
+        const cx = x - w / 2 + (c + 0.5) * (w / cols), cy = y + 0.75 + f * 1.5, zz = z + d / 2 + 0.03, a = [[cx - 0.36, cy - 0.38, zz], [cx + 0.36, cy - 0.38, zz], [cx + 0.36, cy + 0.38, zz], [cx - 0.36, cy + 0.38, zz]];
+        if (rng() < 0.5) lm.quad(...a, [1, 1, 1], [cx, cy, z]); else g.quad(...a, grey(0.28, T), [cx, cy, z]);
+      }
+    },
+    gopuram(x, z, y, T) {            // tall temple gateway, tier on tier
+      const g = propsAt(x), n = 9; let w = 7.5, yy = y - 0.5;
+      g.box(x, yy + 1.4, z, w + 0.8, 2.8, 5, grey(0.66, T)); g.box(x, y + 1.1, z + 2.53, 1.5, 2.6, 0.08, grey(0.12, T)); yy += 2.8;
+      for (let i = 0; i < n; i++) { g.box(x, yy + 0.75, z, w, 1.5, w * 0.55, grey(i % 2 ? 0.72 : 0.86, T), 0, 0.93); for (let k = -2; k <= 2; k++) g.box(x + k * w * 0.19, yy + 0.7, z + w * 0.275, w * 0.09, 0.95, 0.35, grey(k ? 0.6 : 0.2, T)); yy += 1.5; w *= 0.885; }
+      for (let k = -1; k <= 1; k++) g.beam([x + k * w * 0.3, yy, z], [x + k * w * 0.3, yy + 1.1, z], 0.16, 0.03, grey(0.4, T), 5);
+    },
     bush(x, z, y, T) { const g = propsAt(x), r = 0.3 + rng() * 0.6; g.blob(x, y + r * 0.4, z, r * 1.3, r * 0.8, r, grey(leafAt(x, z) * 1.12, T)); },
     rocks(x, z, y, T) {
       const g = propsAt(x), r = 0.25 + rng() * rng() * 1.7, v = at(x).rock * (0.95 + rng() * 0.35);
@@ -359,6 +429,7 @@ export function buildLevel(scene, shadows, leg, { mobile = false } = {}) {
       for (const k of [-1, 1]) g.tri(P(k * e, h - 0.15, f), P(k * e, h - 0.15, -f), P(k * e * 0.8, h + 1.25, 0), rc, from);
       const dr = P(w * 0.18, 0.62, d / 2 + 0.02); g.box(dr[0], dr[1], dr[2], 0.7, 1.25, 0.06, grey(0.16, T), yaw);
       const wn = P(-w * 0.25, 0.95, d / 2 + 0.02); g.box(wn[0], wn[1], wn[2], 0.55, 0.5, 0.06, grey(0.2, T), yaw);
+      const wl = P(-w * 0.25, 0.95, d / 2 + 0.07); lampsAt(x).box(wl[0], wl[1], wl[2], 0.4, 0.36, 0.02, [1, 1, 1], yaw);
     },
     temple(x, z, y, T) {            // small stone shrine with a stepped spire
       const g = propsAt(x), col = grey(0.80, T);
@@ -370,22 +441,23 @@ export function buildLevel(scene, shadows, leg, { mobile = false } = {}) {
       for (const k of [-1, 1]) g.beam([x + k * 1.9, y + 0.5, z + 1.8], [x + k * 1.9, y + 2.6, z + 1.8], 0.13, 0.1, grey(0.72, T), 6);
     },
   };
-  const Z = { tree: [-11, -66], acacia: [-8, -62], palm: [-7.5, -30], bamboo: [-7, -26], bush: [-4.6, -40], rocks: [-4.4, -46], grass: [-3.5, -17], huts: [-13, -30], temple: [-16, -28] };
+  const Z = { tree: [-11, -66], acacia: [-8, -62], palm: [-7.5, -30], bamboo: [-7, -26], bush: [-4.6, -40], rocks: [-4.4, -46], grass: [-3.5, -17], huts: [-13, -30], temple: [-16, -28],
+    pine: [-8, -70], poplar: [-12, -58], crop: [-4.6, -34], stack: [-10, -46], tower: [-19, -72], gopuram: [-20, -34] };
   for (const kind of Object.keys(Z)) {
     for (let x = X0 + 2; x < X1 - 6; x += 10) {
-      const id = idAt(x), per = BIOMES[id][kind] * (kind === 'grass' || kind === 'bush' ? detail : 1) / 10;
+      const id = idAt(x), per = BIOMES[id][kind] * (kind === 'grass' || kind === 'bush' || kind === 'crop' ? detail : 1) / 10;
       let n = Math.floor(per) + (rng() < per % 1 ? 1 : 0);
-      if (kind === 'tree' || kind === 'palm') n = Math.round(n * (0.35 + 1.3 * noise(x * 0.045 + 80)));   // clearings and thickets
+      if (kind === 'tree' || kind === 'palm' || kind === 'pine') n = Math.round(n * (0.35 + 1.3 * noise(x * 0.045 + 80)));   // clearings and thickets
       while (n-- > 0) {
         const px = x + rng() * 10, k = rng();
         // some low planting on the near verge gives parallax without ever covering the bike
         const near = (kind === 'grass' || kind === 'rocks' || kind === 'bush') && rng() < 0.28;
-        const z = near ? 3.7 + rng() * 2 : lerp(Z[kind][0], Z[kind][1], kind === 'tree' ? k : k * k);
-        if (inChannel(px, z, kind === 'huts' || kind === 'temple' ? 4 : 0)) continue;
+        const z = near ? 3.7 + rng() * 2 : lerp(Z[kind][0], Z[kind][1], kind === 'tree' || kind === 'pine' || kind === 'crop' || kind === 'tower' ? k : k * k);
+        if (inChannel(px, z, ['huts', 'temple', 'tower', 'gopuram', 'stack'].includes(kind) ? 6 : 0)) continue;
         if (kind !== 'grass' && !near && byFall(px, z)) continue;
         const y = land(px, z), lk = lakeAt(px);
         if (lk && y < lk.y + 0.25) continue;                                      // nothing grows under the lake
-        if ((kind === 'huts' || kind === 'temple') && Math.abs(land(px + 2.5, z) - land(px - 2.5, z)) > 1.6) continue;
+        if (['huts', 'temple', 'tower', 'gopuram'].includes(kind) && Math.abs(land(px + 2.5, z) - land(px - 2.5, z)) > 1.6) continue;
         if (near && kind !== 'grass') { const g = propsAt(px), r = 0.12 + rng() * 0.2; g.blob(px, y + r * 0.3, z, r * 1.3, r * 0.8, r, grey(at(px).rock, at(px).tint), 0.3); continue; }
         make[kind](px, z, y, at(px).tint);
       }
@@ -404,8 +476,10 @@ export function buildLevel(scene, shadows, leg, { mobile = false } = {}) {
     if (!B.parapet && i % 12 === 0 && dryRoad(x)) for (const z of [-3.2, 3.25]) { g.box(x, profile(x) + 0.17, z, 0.17, 0.62, 0.17, grey(0.98, T)); g.box(x, profile(x) + 0.42, z, 0.18, 0.13, 0.18, grey(0.13, T)); }
     // kilometre stone
     if (i % 90 === 30 && dryRoad(x)) { const y = profile(x); g.box(x, y + 0.35, -3.9, 0.62, 0.9, 0.24, grey(0.98, T)); g.box(x, y + 0.88, -3.9, 0.62, 0.18, 0.24, grey(0.3, T)); g.box(x, y + 1.02, -3.9, 0.62, 0.12, 0.24, grey(0.3, T), 0, 0.6); g.box(x, y + 0.45, -3.775, 0.36, 0.05, 0.02, grey(0.15, T)); g.box(x, y + 0.3, -3.775, 0.26, 0.05, 0.02, grey(0.15, T)); }
+    // street lamps
+    if (B.lamp && i % 24 === 12 && dryRoad(x)) { const y = profile(x), c = grey(0.3, T); g.beam([x, y - 0.3, -4.1], [x, y + 5.6, -4.1], 0.09, 0.06, c, 6); g.beam([x, y + 5.6, -4.1], [x, y + 5.9, -2.4], 0.05, 0.04, c); lampsAt(x).box(x, y + 5.82, -2.3, 0.34, 0.1, 0.8, [1, 1, 1]); }
     // power line
-    if (i % 26 === 0 && !B.parapet) {
+    if (i % 26 === 0 && !B.parapet && !B.lamp) {
       const z = -8.6, y = land(x, z), top = y + 6.4, c = grey(0.34, T);
       g.beam([x, y - 1, z], [x, top, z], 0.11, 0.07, c, 6); g.box(x, top - 0.45, z, 0.1, 0.1, 1.7, c); g.box(x, top - 1.05, z, 0.1, 0.1, 1.2, c);
       if (lastTop && x - lastTop[0] < 30) for (const dz of [-0.75, 0.75]) for (let k = 0; k < 6; k++) { const p = (t) => [lerp(lastTop[0], x, t), lerp(lastTop[1], top, t) - 0.38 - 4 * 0.75 * t * (1 - t), z + dz]; g.beam(p(k / 6), p((k + 1) / 6), 0.014, 0.014, c, 3); }
@@ -543,6 +617,7 @@ export function buildLevel(scene, shadows, leg, { mobile = false } = {}) {
   const hazeAt = (x) => at(x).tint.map((v) => v * 0.945);
   const skyMat = unlit('skyline'); skyMat.fogEnabled = false;
   const SHAPES = {
+    alp: (x, i) => { const a = 1 - Math.abs(2 * noise(x * 0.019 + i * 13.7) - 1), b = 1 - Math.abs(2 * noise(x * 0.047 + i * 5.3) - 1); return 0.24 + 0.5 * Math.pow(a, 1.3) + 0.2 * b + 0.07 * noise(x * 0.16, i); },
     mesa: (x, i) => { const n = fbm(x * 0.011 + i * 17.3); return 0.16 + 0.5 * ss(n, 0.40, 0.45) + 0.34 * ss(n, 0.55, 0.585) + 0.03 * noise(x * 0.12, i); },
     ghat: (x, i) => { const n = fbm(x * 0.012 + i * 31.7), t = 1 - Math.abs(2 * noise(x * 0.021 + i * 9.1) - 1); return 0.30 + 0.42 * ss(n, 0.28, 0.66) + 0.24 * ss(t, 0.35, 0.8) + 0.07 * noise(x * 0.11, i); },
     hill: (x, i) => 0.22 + 0.95 * Math.pow(fbm(x * 0.013 + i * 23.1), 1.25),
@@ -570,7 +645,8 @@ export function buildLevel(scene, shadows, leg, { mobile = false } = {}) {
           const strata = 1 - 0.07 * (Math.floor(my / (2.4 + i)) % 2 ? 1 : 0);                 // the banding of Deccan trap
           const contrast = 0.62 - i * 0.13, v = ly.v * (1 - contrast * 0.62 + contrast * lit) * strata;
           const up = clamp01(my / (9 + i * 5)), k = ss(up, -0.2, 0.8) * (1 - B.mist * 0.12);    // feet dissolve into haze
-          g.tri(a, b, c, hz.map((q, m) => lerp(q, v * B.tint[m], k)));
+          const snow = B.snow ? B.snow * 2 * ss(my / Math.max(8, ridgeH(x, i)) + (noise(a[0] * 0.2, my * 0.3) - 0.5) * 0.35, 0.36, 0.5) : 0, vs = lerp(v, 0.80 + 0.24 * lit, Math.min(1, snow));   // snow line
+          g.tri(a, b, c, hz.map((q, m) => lerp(q, vs * B.tint[m], k)));
         };
         face(prev[r], col[r], col[r + 1]); face(prev[r], col[r + 1], prev[r + 1]);
       }
@@ -616,11 +692,26 @@ export function buildLevel(scene, shadows, leg, { mobile = false } = {}) {
     }
   }
 
+  // ---------- things in the road ----------
+  {
+    const g = new Geo(rng), one = [1, 1, 1];
+    for (const o of obstacles) {
+      const y = profile(o.x), w = o.w, h = o.h;
+      if (o.kind === 'rocks') for (let z = -2.3; z <= 2.3; z += 0.75) { const r = h * (0.62 + rng() * 0.2); g.blob(o.x + (rng() - 0.5) * w * 0.4, y + h * 0.42, z, Math.max(r, w * 0.5), h * 0.62, r * 1.1, g.jit(one, 0.1), 0.2); }
+      else if (o.kind === 'bale') for (let z = -1.9; z <= 1.9; z += 1.27) g.box(o.x, y + h / 2, z, w, h, 1.18, g.jit(one, 0.12), (rng() - 0.5) * 0.14);
+      else if (o.kind === 'log') { g.beam([o.x, y + h * 0.5, -2.7], [o.x + 0.1, y + h * 0.5, 2.7], h * 0.52, h * 0.46, one, 8); if (w > 1.3) g.beam([o.x + w * 0.5, y + h * 0.3, -2.4], [o.x + w * 0.45, y + h * 0.3, 2.5], h * 0.32, h * 0.3, one, 7); }
+      else if (o.kind === 'barrier') { for (const z of [-1.35, 1.35]) { g.box(o.x, y + h * 0.72, z, 0.14, h * 0.5, 2.4, one); for (const k of [-1, 1]) g.beam([o.x - 0.32, y, z + k], [o.x, y + h * 0.9, z + k], 0.05, 0.04, [0.6, 0.6, 0.6]); for (const k of [-1, 1]) g.beam([o.x + 0.32, y, z + k], [o.x, y + h * 0.9, z + k], 0.05, 0.04, [0.6, 0.6, 0.6]); } if (w > 1.3) for (const z of [-1.9, 0, 1.9]) g.beam([o.x + w * 0.4, y, z], [o.x + w * 0.4, y + h * 0.8, z], 0.22, 0.05, one, 6); }
+      else for (let z = -1.9; z <= 1.9; z += 0.95) g.box(o.x + (rng() - 0.5) * 0.15, y + h / 2, z, w * 0.95, h, 0.84, g.jit(one, 0.14), (rng() - 0.5) * 0.2);
+    }
+    const m = g.mesh('obstacles', scene, redMat); if (m) { m.receiveShadows = true; shadows.addShadowCaster(m); }
+  }
+
   // ---------- upload ----------
   for (const [k, c] of chunks) {
     const l = c.land.mesh('land' + k, scene, landMat), r = c.road.mesh('road' + k, scene, landMat), p = c.props.mesh('props' + k, scene, landMat);
     for (const m of [l, r, p]) if (m) m.receiveShadows = true;
     if (p) shadows.addShadowCaster(p);
+    c.lamps.mesh('lamps' + k, scene, lampMat);
   }
   chunks.clear();
 
@@ -665,6 +756,21 @@ export function buildLevel(scene, shadows, leg, { mobile = false } = {}) {
   };
   const atmosphereAt = (x) => { const [a, b, t] = mixAt(x); return { fogStart: lerp(a.fog[0], b.fog[0], t), fogEnd: lerp(a.fog[1], b.fog[1], t), haze: hazeAt(x) }; };
 
-  return { ...L, checkMarkers, startLamps, lampOnMat, lampOffMat, update, atmosphereAt, groundLine: (x) => sample(S, x),
+  // 1 is day, 0 is night: everything that lights itself has to be dimmed by hand
+  const setDaylight = (d) => {
+    const k = 0.24 + 0.76 * d;
+    for (const m of glows) if (m.name !== 'bird') m.emissiveColor.set(k * (0.9 + 0.1 * d), k * (0.94 + 0.06 * d), k * (1.06 - 0.06 * d));
+    const l = lerp(1, 0.3, ss(d, 0.25, 0.7)); lampMat.emissiveColor.set(l, l, l);
+    redMat.emissiveColor.copyFrom(RED.scale(0.25 + 0.4 * (1 - d)));
+  };
+  // free everything this level created
+  const dispose = () => {
+    const list = shadows.getShadowMap().renderList;
+    for (const m of made.m) { const i = list.indexOf(m); if (i >= 0) list.splice(i, 1); m.dispose(); }
+    for (const n of made.t) n.dispose(); for (const x of made.x) x.dispose(); for (const a of made.a) a.dispose();
+  };
+  const made = { m: scene.meshes.filter((m) => !before.m.has(m)), t: scene.transformNodes.filter((n) => !before.t.has(n)), x: scene.textures.filter((x) => !before.x.has(x)), a: scene.materials.filter((a) => !before.a.has(a)) };
+
+  return { ...L, checkMarkers, startLamps, lampOnMat, lampOffMat, update, atmosphereAt, setDaylight, dispose, groundLine: (x) => sample(S, x),
     groundAt: (x, z) => (Math.abs(z) < 3 ? profile(x) : land(x, z)) };
 }

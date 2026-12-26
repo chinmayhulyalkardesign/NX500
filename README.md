@@ -8,6 +8,11 @@ all against a countdown clock.
 
 Built with **Babylon.js** + **Vite**.
 
+**The main mode is K2K: Kashmir to Kanyakumari, 3,613 km, one day, one life.** The gas is automatic and one tap
+(or Space) hops. You leave Srinagar at 06:00, night falls around Nagpur, and Kanyakumari is at sunrise. The road is
+generated from the date, so everyone rides the same one each day. Distances are approximate. See `k2k.js` (route,
+road generator, clock) and `k2kui.js` (HUD, city cards, end picture). It plays upright or sideways on a phone.
+
 ## Run it
 
 ```bash

@@ -13,8 +13,9 @@ export const TUNE = {
 export const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
 export function createTrials(L, bike, on) {
-  const { profile, surfaceAt, waterAt, waterZones } = L;
-  const gaps = waterZones.filter((w) => w.type === 'gap');
+  // read through L every time: the endless mode swaps the level underneath
+  const profile = (x) => L.profile(x), surfaceAt = (x) => L.surfaceAt(x), waterAt = (x) => L.waterAt(x);
+  const mode = { hop: TUNE.HOP, early: TUNE.EARLY, help: TUNE.HELP, cruise: 0 };   // cruise > 0: the bike holds this speed by itself
   const misses = new Map();
   const fresh = () => ({ dead: false, airT: 0, airTotal: 0, landing: null, hopped: false, queued: false });
   Object.assign(bike, fresh());
@@ -22,7 +23,9 @@ export function createTrials(L, bike, on) {
   const back = (x) => (profile(x) - profile(x - 0.5)) / 0.5;
   const ahead = (x) => (profile(x + 0.9) - profile(x)) / 0.9;
   const mid = (x) => (profile(x + 0.35) - profile(x - 0.35)) / 0.7;
-  const nextGap = (x) => gaps.find((w) => w.x0 > x - 1);
+  const nextGap = (x) => L.waterZones.find((w) => w.type === 'gap' && w.x0 > x - 1);
+  const blockedBefore = (x, to) => L.obstacles.some((o) => o.x > x - 1 && o.x < to);
+  const hitObstacle = () => L.obstacles.some((o) => Math.abs(o.x - bike.x) < o.w / 2 + 0.35 && bike.y - profile(o.x) < o.h - 0.12);
 
   // where the current jump comes down, and how long that takes
   function predict() {
@@ -45,11 +48,13 @@ export function createTrials(L, bike, on) {
   function step(dt, input, jump) {
     if (bike.dead) return;
     const surf = surfaceAt(bike.x), wz = waterAt(bike.x);
+    if (hitObstacle()) { crash('SHATTERED'); return; }
     if (bike.grounded) {
       const s = mid(bike.x), cosA = 1 / Math.sqrt(1 + s * s), sinA = s * cosA;
       let a = (input.throttle ? surf.accel : 0) * Math.max(0, 1 - bike.v / (surf.top * 0.8));
       if (input.brake) a -= 13 * Math.sign(bike.v || 1);
       a -= G * sinA + surf.drag * 0.12 * bike.v;
+      if (mode.cruise) a = (mode.cruise - bike.v) * 2;
       const v0 = bike.v;
       bike.v += a * dt;
       if (input.brake && v0 > 0 && bike.v < 0) bike.v = 0;
@@ -59,13 +64,13 @@ export function createTrials(L, bike, on) {
       const sb = back(bike.x), cb = 1 / Math.sqrt(1 + sb * sb), vx = bike.v * cb, vy = bike.v * sb * cb;
       // a press anywhere on the run-up is good: it is held and released where it is worth the most
       const helped = nextGap(bike.x);
-      if (helped && misses.get(helped) >= TUNE.HELP && helped.x0 - bike.x < TUNE.EARLY && helped.x0 > bike.x) bike.queued = true;
+      if (helped && misses.get(helped) >= mode.help && helped.x0 - bike.x < mode.early && helped.x0 > bike.x) bike.queued = true;
       if (jump) {
         const g = nextGap(bike.x), d = g ? g.x0 - bike.x : Infinity;
-        if (d > 2 && d < TUNE.EARLY) { bike.queued = true; jump = false; }
+        if (d > 2 && d < mode.early && !blockedBefore(bike.x, g.x0)) { bike.queued = true; jump = false; }
       }
       if (bike.queued) { const g = nextGap(bike.x); if (!g || g.x0 - bike.x <= 2) jump = true; }
-      if (jump) { launch(vx, Math.max(0, vy) + TUNE.HOP, true); bike.y += 0.04; return; }
+      if (jump) { launch(vx, Math.max(0, vy) + mode.hop, true); bike.y += 0.04; return; }
       // leave the ground when the ground genuinely falls away, not for every ripple
       const sep = (T) => bike.y + vy * T - G * T * T / 2 - profile(bike.x + vx * T);
       if (bike.v > 1 && sep(0.22) > 0.3 && [0.012, 0.03, 0.06, 0.1].every((T) => sep(T) > 0.002)) { launch(vx, vy, false); return; }
@@ -78,7 +83,7 @@ export function createTrials(L, bike, on) {
       return;
     }
     bike.airT += dt;
-    if (jump && !bike.hopped && bike.airT < TUNE.LATE) { bike.vy += TUNE.HOP; bike.hopped = true; on.launch(true); bike.landing = predict(); bike.airTotal = bike.airT + bike.landing.t; }
+    if (jump && !bike.hopped && bike.airT < TUNE.LATE) { bike.vy += mode.hop; bike.hopped = true; on.launch(true); bike.landing = predict(); bike.airTotal = bike.airT + bike.landing.t; }
     bike.landing = predict();
     // the bike flies along its own arc, then settles onto the angle of the ground it will meet
     const near = Math.min(1, Math.max(0, 1 - (bike.landing.t - 0.08) / 0.45));
@@ -97,5 +102,5 @@ export function createTrials(L, bike, on) {
     bike.v = Math.max(0, bike.vx * Math.cos(ang) + bike.vy * Math.sin(ang));
     on.land(impact, bike.airT);
   }
-  return { step, reset, restart, crash, respawnX };
+  return { mode, step, reset, restart, crash, respawnX };
 }

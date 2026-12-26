@@ -2,7 +2,7 @@ import {
   Engine, Scene, Color3, Color4, Vector3, FreeCamera, Quaternion,
   HemisphericLight, DirectionalLight, ShadowGenerator,
   MeshBuilder, StandardMaterial, SceneLoader,
-  ParticleSystem, DynamicTexture, Sound, TransformNode,
+  ParticleSystem, DynamicTexture, Sound, TransformNode, SpotLight,
 } from '@babylonjs/core';
 import '@babylonjs/loaders/glTF';
 import { LEG_CREEKS, LEG_PUNE, LEG_GHATS, LEG_VALLEY, LEG_KAAS, LEG_FULL } from './level.js';
@@ -12,16 +12,21 @@ import { createDebris, sampleShape } from './debris.js';
 import { createRiderRig } from './riderRig.js';
 import { splitWheel } from './wheels.js';
 import { createSfx } from './sfx.js';
+import { LEG_K2K, STAGES, TOTAL_KM, makeStage, cruiseFor, daylightAt, clockAt, earlyFor, todaySeed, K_HOP } from './k2k.js';
+import { createK2KUI } from './k2kui.js';
 
 // ---------- leg selection ----------
 // resolved before any Babylon object is constructed, since the whole scene is built once at
 // module load; the Start screen's leg picker just navigates to the right ?leg= URL.
-const LEGS = { [LEG_PUNE.id]: LEG_PUNE, [LEG_GHATS.id]: LEG_GHATS, [LEG_VALLEY.id]: LEG_VALLEY, [LEG_KAAS.id]: LEG_KAAS, [LEG_CREEKS.id]: LEG_CREEKS, [LEG_FULL.id]: LEG_FULL };
-const DEFAULT_LEG_ID = 'pune';   // leg 1 is the natural entry point / tutorial
+const LEGS = { [LEG_PUNE.id]: LEG_PUNE, [LEG_GHATS.id]: LEG_GHATS, [LEG_VALLEY.id]: LEG_VALLEY, [LEG_KAAS.id]: LEG_KAAS, [LEG_CREEKS.id]: LEG_CREEKS, [LEG_FULL.id]: LEG_FULL, [LEG_K2K.id]: LEG_K2K };
+const DEFAULT_LEG_ID = 'k2k';    // the front door: one tap to play, nothing to choose
 const legIdParam = new URLSearchParams(location.search).get('leg');
 const CURRENT_LEG_ID = LEGS[legIdParam] ? legIdParam : DEFAULT_LEG_ID;
 const CURRENT_LEG = LEGS[CURRENT_LEG_ID];
 const TRIALS = CURRENT_LEG.rules === 'trials';
+const K2K = CURRENT_LEG_ID === 'k2k';
+if (K2K) document.body.classList.add('k2k');
+let seed = todaySeed();
 document.querySelectorAll('#legPicker .legBtn').forEach((el) => {
   const params = new URLSearchParams(location.search);
   params.set('leg', el.dataset.leg);
@@ -107,8 +112,12 @@ const sky = MeshBuilder.CreatePlane('sky', { width: 3400, height: 900, sideOrien
 }
 
 // ---------- build the leg ----------
-const L = buildLevel(scene, shadows, CURRENT_LEG, { mobile: MOBILE });
-const { profile, slopeAt, surfaceAt, waterAt, startX, finishX } = L;
+const K_APRON = 150;
+let L = buildLevel(scene, shadows, K2K ? makeStage(0, seed) : CURRENT_LEG, K2K ? { mobile: MOBILE, apron: K_APRON, seed: 1 } : { mobile: MOBILE });
+// always go through L: K2K swaps the level underneath as you ride from stage to stage
+const profile = (x) => L.profile(x), slopeAt = (x) => L.slopeAt(x), surfaceAt = (x) => L.surfaceAt(x), waterAt = (x) => L.waterAt(x);
+const startX = L.startX;
+const live = { profile, surfaceAt, waterAt, get waterZones() { return L.waterZones; }, get obstacles() { return L.obstacles; } };
 
 // ---------- bike model ----------
 const bikeMats = {
@@ -245,7 +254,7 @@ const CALM = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const AIR_SLOW = 0.68, BIG_AIR = 1.25;   // a light touch, and only on the big jumps
 const WRECK_T = 0.32;                    // seconds you see the bike burst before you are riding again
 const poseMatrix = (px, py, a) => (p) => { const c = Math.cos(a), s = Math.sin(a); return [px + p[0] * c - p[1] * s, py + p[0] * s + p[1] * c, p[2]]; };
-const trials = TRIALS ? createTrials(L, bike, {
+const trials = TRIALS ? createTrials(live, bike, {
   launch(hopped) { if (hopped) sfx.hop(); },
   land(impact, air) {
     susp.v -= Math.min(3.4, impact * 0.42); rig.impact(Math.min(1.2, impact / 7));
@@ -261,20 +270,21 @@ const trials = TRIALS ? createTrials(L, bike, {
     const h = place([-0.15, 1.05, 0]);
     Object.assign(thrown, { live: true, p: [h[0], Math.max(h[1], profile(h[0]) + 1.15), 0], v: [vx * 0.9 + 2, 5.2, 0.7], a: Math.min(a, 0.5), w: -5.2 });
     rig.thrown(true); riderMesh.parent = thrownNode; riderMesh.position.set(0.15, -1.05, 0);
-    sfx.crash(); showFlash(reason, 900, '#ff2e2e');
+    sfx.crash(); if (!K2K) showFlash(reason, 900, '#ff2e2e');
     bike.v = 0; bike.vx = 0; bike.vy = 0;
   },
 }) : null;
 const rig = TRIALS ? createRiderRig(riderMesh, scene) : null;
 const bodyPoints = TRIALS ? sampleShape(bodyMesh, 0.15) : null;
 const riderPoints = TRIALS ? sampleShape(riderMesh, 0.17).filter((p) => p[0] < 0.1 || p[1] > 1) : null;
-const debris = TRIALS ? createDebris(scene, shadows, L.groundAt, { red: shardMat('shardRed', BIKE_RED, 0.22), black: shardMat('shardBlack', BLACK, 0) }) : null;
+const debris = TRIALS ? createDebris(scene, shadows, (x, z) => L.groundAt(x, z), { red: shardMat('shardRed', BIKE_RED, 0.22), black: shardMat('shardBlack', BLACK, 0) }) : null;
 function shardMat(name, color, glow) { const m = flatMat(name, color, 0.3); m.emissiveColor = color.scale(glow); m.backFaceCulling = false; return m; }
 const thrown = { live: false }, thrownNode = TRIALS ? new TransformNode('thrown', scene) : null;
 const loose = TRIALS ? [wheelF, wheelR].map((w) => { const m = w.clone('looseWheel'); m.parent = null; m.setEnabled(false); shadows.addShadowCaster(m); return { m, live: false }; }) : [];
 // how fast the world should run this frame, from what the bike is doing
 function updateSlow(dt) {
   if (!TRIALS) return;
+  if (K2K) { slow += ((bike.dead && deadT < 1 ? 0.28 : 1) - slow) * (1 - Math.exp(-dt * (bike.dead ? 30 : 6))); return; }   // only the ending slows
   const big = raceState === 'racing' && !bike.dead && !bike.grounded && bike.landing && bike.airTotal > BIG_AIR;
   const want = big && bike.airT > 0.12 && bike.landing.t > 0.22 ? AIR_SLOW : 1;
   slow += (want - slow) * (1 - Math.exp(-dt * 7));
@@ -437,7 +447,8 @@ window.addEventListener('keydown', (e) => {
   const k = KEYMAP[e.key.toLowerCase()];
   if (k) { input[k] = true; e.preventDefault(); }   // take-off (stage → racing) is handled in frame() so a held W launches at GO too
   if (e.key === ' ') { if (!e.repeat) jumpRequested = true; e.preventDefault(); }   // Space = hop the bike
-  if (e.key.toLowerCase() === 'r') resetMission();
+  if (K2K && raceState === 'racing' && (k === 'throttle') && !e.repeat) jumpRequested = true;
+  if (e.key.toLowerCase() === 'r' && !(K2K && !K.on)) resetMission();
   if (e.key.toLowerCase() === 'l' && ended) goToLegSelect();
 });
 window.addEventListener('keyup', (e) => { const k = KEYMAP[e.key.toLowerCase()]; if (k) input[k] = false; });
@@ -477,7 +488,6 @@ const jumpPrompt = document.createElement('div');
 jumpPrompt.style.cssText = 'position:fixed;left:50%;top:24%;transform:translateX(-50%);font-family:monospace;font-size:22px;font-weight:700;letter-spacing:0.15em;color:#ff2e2e;z-index:6;pointer-events:none;opacity:0;transition:opacity 0.12s;';
 jumpPrompt.textContent = MOBILE ? '▲ JUMP ▲' : '▲ SPACE ▲';
 document.body.appendChild(jumpPrompt);
-const gapZones = L.waterZones.filter((w) => w.type === 'gap');
 
 // pulsating "W" throttle prompt for the rolling start (hidden once the player throttles)
 const pulseStyle = document.createElement('style');
@@ -515,6 +525,7 @@ const BEST_KEY = `nx_${CURRENT_LEG.id}${TRIALS ? '_trials' : ''}_best`;   // a d
 let started, finished, ended, elapsed, bonusEarned, timeLeft, finalTime, passed, resultShown;
 let raceState, finishT, countT;
 function resetMission() {
+  if (K2K) { startK2K(); return; }
   bike.reset();
   if (TRIALS) { trials.restart(); restoreModel(); debris.clear(); for (const w of loose) { w.live = false; w.m.setEnabled(false); } crashes = 0; slow = 1; }
   prev = null;
@@ -589,7 +600,7 @@ function updateMission(dt) {
       if (!passed.has(c.x) && bike.x >= c.x) { passed.add(c.x); lastCP = c.x; bonusEarned += c.bonus; showFlash(`CHECKPOINT  +${c.bonus}s`, 1200, '#17181a'); sfx?.checkpoint(); }
     }
     timeLeft = CURRENT_LEG.timeLimit + bonusEarned - elapsed;
-    if (bike.x >= finishX) {
+    if (bike.x >= L.finishX) {
       ended = true; finished = true; finalTime = elapsed; raceState = 'finish'; finishT = 0;
       const prev = parseFloat(localStorage.getItem(BEST_KEY) || 'Infinity');
       const isBest = finalTime < prev; if (isBest) localStorage.setItem(BEST_KEY, finalTime.toFixed(2));
@@ -669,6 +680,17 @@ function updateCamera(dt) {
     camera.fov = (47 + 7 * e) * Math.PI / 180;
     return;
   }
+  if (K2K && engine.getRenderWidth() < engine.getRenderHeight() * 0.85) {
+    // upright phone: sit behind the bike and look down the road, so there is time to see what's coming
+    camFocusY += (Math.max(renderY * 0.5 + profile(renderX) * 0.5, profile(renderX)) - camFocusY) * Math.min(1, dt * 6);
+    const ahead = profile(renderX + 14);
+    camPos.copyFromFloats(renderX - 12.5, camFocusY + 5.0, 6.2);
+    camera.position.copyFrom(camPos);
+    camera.setTarget(new Vector3(renderX + 9, camFocusY * 0.6 + ahead * 0.4 + 0.6, 0.1));
+    if (shake > 0.004 && !CALM) { camera.position.x += (Math.random() - 0.5) * shake; camera.position.y += (Math.random() - 0.5) * shake; }
+    camera.fov = 58 * Math.PI / 180;
+    return;
+  }
   // chase. During staging the anchor is pinned at the start line until the bike reaches it,
   // so the bike creeps IN from the left edge and the handoff to the moving chase is seamless
   // (anchor === renderX the instant it crosses, so nothing jumps when W is pressed).
@@ -691,10 +713,107 @@ scene.onBeforeRenderObservable.add(() => {
   // move the shadow window in whole steps so shadow edges don't crawl as it travels
   const sx = Math.round((renderX + 6) / 2) * 2, sy = Math.round(L.groundLine(renderX) / 2) * 2;
   sun.position.set(sx - SUN_DIR.x * 80, sy - SUN_DIR.y * 80, -8 - SUN_DIR.z * 80);
-  sky.position.set(camera.position.x, camera.position.y + 10, camera.position.z - 640);
-  const a = L.atmosphereAt(renderX);
-  scene.fogStart = a.fogStart; scene.fogEnd = a.fogEnd; scene.fogColor.copyFromFloats(...a.haze);
+  const a = L.atmosphereAt(renderX), k = K2K ? nightFloor() : 1;
+  if (K2K) {
+    const f = camera.getForwardRay(1).direction, yaw = Math.atan2(f.x, f.z), m = Math.hypot(f.x, f.z);
+    sky.position.set(camera.position.x + f.x / m * 640, camera.position.y + 10, camera.position.z + f.z / m * 640); sky.rotation.y = yaw + Math.PI;
+    if (engine.getRenderWidth() < engine.getRenderHeight() * 0.85) { a.fogStart *= 0.8; a.fogEnd = Math.min(a.fogEnd, K_APRON + 20); }
+  } else { sky.position.set(camera.position.x, camera.position.y + 10, camera.position.z - 640); sky.rotation.y = 0; }
+  scene.fogStart = a.fogStart; scene.fogEnd = a.fogEnd; scene.fogColor.copyFromFloats(a.haze[0] * k * 0.98, a.haze[1] * k, a.haze[2] * k * (K2K ? 1.02 : 1));
+  if (stars) { stars.position.copyFrom(sky.position); stars.position.addInPlace(camera.position.subtract(sky.position).scale(0.02)); stars.rotation.y = sky.rotation.y; }
 });
+
+// ---------- K2K: one day, one life, the length of India ----------
+const K = K2K ? { on: false, stage: 0, km: 0, best: 0, tries: 0, taught: 0, freeze: false, passed: 0, d: 1, still: null } : null;
+let stars = null, headlight = null, beam = null;
+const nightFloor = () => 0.24 + 0.76 * K.d;
+const kui = K2K ? createK2KUI({ onAgain: () => startK2K(), onMenu: () => goToLegSelect() }) : null;
+const store = { get: (k) => { try { return parseFloat(localStorage.getItem(k)) || 0; } catch { return 0; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* private browsing: just don't remember */ } } };
+const nextHazard = (x) => { let b = null; for (const o of L.obstacles) if (o.x > x && (!b || o.x < b.x)) b = { x: o.x }; for (const w of L.waterZones) if (w.type === 'gap' && w.x0 > x && (!b || w.x0 < b.x)) b = { x: w.x0, gap: true }; return b; };
+if (K2K) {
+  trials.mode.hop = K_HOP; trials.mode.help = Infinity;
+  headlight = new SpotLight('headlight', new Vector3(0, 0, 0), new Vector3(1, -0.16, 0), 1.7, 22, scene);
+  headlight.diffuse = new Color3(1, 0.98, 0.94); headlight.specular = Color3.Black(); headlight.range = 75; headlight.intensity = 0;
+  // the visible cone of light
+  const t = new DynamicTexture('beamTex', { width: 128, height: 64 }, scene, false), c = t.getContext(), img = c.createImageData(128, 64);
+  for (let y = 0; y < 64; y++) for (let x = 0; x < 128; x++) { const u = x / 127, half = 0.06 + 0.44 * u, v = Math.abs(y / 63 - 0.5) / half, a = Math.max(0, 1 - v * v) * Math.pow(1 - u, 1.6); img.data.set([255, 255, 255, a * 120], (y * 128 + x) * 4); }
+  c.putImageData(img, 0, 0); t.update(); t.hasAlpha = true;
+  const m = new StandardMaterial('beam', scene); m.diffuseTexture = t; m.useAlphaFromDiffuseTexture = true; m.disableLighting = true; m.emissiveColor = Color3.White(); m.backFaceCulling = false; m.disableDepthWrite = true; m.fogEnabled = false;
+  beam = MeshBuilder.CreatePlane('beam', { width: 11, height: 4.4, sideOrientation: 2 }, scene); beam.material = m; beam.isPickable = false; beam.setPivotPoint(new Vector3(-5.5, 0, 0)); beam.setEnabled(false);
+  const st = new DynamicTexture('starTex', { width: 2048, height: 1024 }, scene, true), sc = st.getContext(); sc.clearRect(0, 0, 2048, 1024);
+  for (let i = 0; i < 520; i++) { sc.fillStyle = `rgba(255,255,255,${0.25 + Math.random() * 0.75})`; const r = Math.random() < 0.08 ? 1.7 : 0.8; sc.beginPath(); sc.ellipse(Math.random() * 2048, Math.random() * 500, r * 0.55, r, 0, 0, 7); sc.fill(); }
+  st.update(); st.hasAlpha = true;
+  const sm = new StandardMaterial('stars', scene); sm.diffuseTexture = st; sm.useAlphaFromDiffuseTexture = true; sm.disableLighting = true; sm.emissiveColor = Color3.White(); sm.fogEnabled = false; sm.disableDepthWrite = true;
+  stars = MeshBuilder.CreatePlane('stars', { width: 3400, height: 900, sideOrientation: 2 }, scene); stars.material = sm; stars.isPickable = false; stars.applyFog = false; stars.setEnabled(false);
+}
+function lightK2K() {
+  const d = K.d = daylightAt(K.km), n = 1 - d;
+  hemi.intensity = 0.30 + 0.70 * d; sun.intensity = 0.14 + 0.40 * d;
+  sky.material.emissiveTexture.level = 0.13 + 0.87 * d;
+  { const k = 0.945 * (0.13 + 0.87 * d); scene.clearColor.set(k, k, k, 1); }
+  L.setDaylight(d);
+  bikeMats.body.emissiveColor = BIKE_RED.scale(0.34 * n); bikeMats.rider.emissiveColor.set(0.07 * n, 0.07 * n, 0.08 * n);
+  headlight.intensity = 6 * Math.max(0, n - 0.25); beam.setEnabled(n > 0.35 && !bike.dead); beam.material.alpha = Math.min(1, (n - 0.35) * 1.6);
+  stars.setEnabled(n > 0.5); stars.material.alpha = Math.max(0, (n - 0.5) * 2);
+  dust.color1.set(0.72 * (0.3 + 0.7 * d), 0.74 * (0.3 + 0.7 * d), 0.77 * (0.3 + 0.7 * d), 0.75);
+}
+function swapStage(i) {
+  const old = L;
+  L = buildLevel(scene, shadows, makeStage(i, seed), { mobile: MOBILE, apron: K_APRON, seed: i + 1 });
+  old.dispose(); K.stage = i; debris.clear();
+  for (const w of loose) { w.live = false; w.m.setEnabled(false); }
+}
+function placeK2K(v) {
+  bike.reset(); trials.restart(); restoreModel();
+  bike.x = startX + 1.5; bike.y = profile(bike.x); bike.pitch = 0; bike.v = v;
+  prev = null; acc = 0; slow = 1; jumpRequested = false; renderX = bike.x; renderY = bike.y; camFocusY = bike.y; camRoll = 0;
+  camPos.copyFromFloats(bike.x - 0.5, bike.y + 3, 12.5);
+}
+function startK2K() {
+  const today = todaySeed();
+  if (K.stage !== 0 || today !== seed) { seed = today; swapStage(0); }
+  debris.clear(); for (const w of loose) { w.live = false; w.m.setEnabled(false); }
+  K.best = store.get('nx_k2k_best'); const key = `nx_k2k_tries_${seed}`; K.tries = store.get(key) + 1; store.set(key, K.tries);
+  K.taught = K.best > 250 ? 9 : 0; K.seen = null; K.km = 0; K.on = true; K.freeze = false; K.still = null; ended = finished = resultShown = false;
+  placeK2K(cruiseFor(0) * 0.85); raceState = 'racing';
+  for (const el of [hud.time, hud.speed, hud.state, hud.dist, hintEl]) if (el) el.style.display = 'none';
+  bigCount.style.display = 'none'; throttlePrompt.style.opacity = '0'; blackout.style.opacity = '0';
+  jumpPrompt.textContent = MOBILE ? '▲ TAP ▲' : '▲ SPACE ▲';
+  kui.show(true); lightK2K();
+  Engine.audioEngine?.unlock();
+  engineLoopSound.stop(); engineLoopSound.play(); if (!bgmSound.isPlaying) bgmSound.play();   // the music carries on through every restart
+}
+function endK2K(won) {
+  const isBest = K.km > K.best; if (isBest) store.set('nx_k2k_best', K.km.toFixed(1));
+  K.on = false; raceState = 'over';
+  kui.end(K.still, { km: K.km, best: K.best, isBest, won, tries: K.tries });
+}
+// keep the frame that will go on the picture; must run straight after a render
+function keepStill() {
+  if (!K2K || K.still || !bike.dead || deadT < 0.62) return;
+  const c = document.createElement('canvas'); c.width = canvas.width; c.height = canvas.height; c.getContext('2d').drawImage(canvas, 0, 0); K.still = c;
+}
+function updateK2K(dt) {
+  if (!K.on) return;
+  input.throttle = !bike.dead;                                        // the gas is automatic, and the engine note follows it
+  const st = STAGES[K.stage];
+  if (!K.freeze) K.km = st.km0 + Math.min(1, Math.max(0, (bike.x - startX) / (L.finishX - startX))) * (st.km1 - st.km0);
+  trials.mode.cruise = cruiseFor(K.km); trials.mode.early = earlyFor(K.km);
+  if (K.taught < 4) { const h = nextHazard(bike.x); if (K.seen && (!h || h.x !== K.seen)) K.taught++; K.seen = h ? h.x : null; }
+  lightK2K();
+  kui.update(K.km, K.best, K.d < 0.55);
+  if (bike.dead) { if (deadT > 1.75 && K.still) endK2K(false); return; }
+  if (!K.freeze && bike.x >= L.finishX) {
+    K.freeze = true; sfx.checkpoint();
+    if (K.stage === STAGES.length - 1) {
+      K.km = TOTAL_KM; const c = document.createElement('canvas'); c.width = canvas.width; c.height = canvas.height; scene.render(); c.getContext('2d').drawImage(canvas, 0, 0); K.still = c; endK2K(true); return;
+    }
+    const next = STAGES[K.stage + 1], v = bike.v;
+    kui.card(st.to, `${st.km1.toLocaleString('en-IN')} km, ${clockAt(st.km1)}`, next.line);
+    // the next stretch is built while the card covers the screen
+    setTimeout(() => { swapStage(K.stage + 1); placeK2K(v); K.km = next.km0; lightK2K(); setTimeout(() => { K.freeze = false; kui.hideCard(); }, 750); }, 320);
+  }
+}
 
 // ---------- loop ----------
 const NO_INPUT = { throttle: false, brake: true };
@@ -708,9 +827,9 @@ function frame(dt) {
   const wdt = TRIALS ? dt * slow : dt;              // world time: slow motion slows the clock too
   if (TRIALS && bike.dead) {
     deadT += dt;
-    if (raceState === 'racing' && deadT > WRECK_T) trialsRespawn();
+    if (!K2K && raceState === 'racing' && deadT > WRECK_T) trialsRespawn();
   }
-  updateMission(wdt);                                // advance countdown / race state / HUD first
+  if (K2K) updateK2K(dt); else updateMission(wdt);                                // advance countdown / race state / HUD first
   if (raceState === 'stage' && input.throttle) raceState = 'racing';   // hit or hold W → take off (works through GO)
   if (raceState === 'finish') finishT += dt;
   const racing = raceState === 'racing';            // player has control
@@ -723,7 +842,7 @@ function frame(dt) {
   } else {
     if (!racing) jumpRequested = false;             // no hopping after the end
     const drive = raceState === 'finish' ? FULL : racing ? input : NO_INPUT;
-    acc += wdt;
+    acc += K2K && K.freeze ? 0 : wdt;
     // fixed-timestep physics drawn between its last two states, so motion stays smooth at any
     // refresh rate, including slow motion where many frames contain no physics step at all
     while (acc >= PHYS_DT) {
@@ -758,7 +877,11 @@ function frame(dt) {
   }
   speedLines.style.opacity = riding && !bike.dead ? String(Math.max(0, Math.min(0.26, (bike.v - 11) / 20)) * slow) : '0';
   let nearGap = false;
-  for (const gp of gapZones) if (bike.x > gp.x0 - (TRIALS ? TUNE.EARLY : 9) && bike.x < gp.x0 + 1 && bike.grounded) nearGap = true;
+  if (!K2K) for (const gp of L.waterZones) if (gp.type === 'gap' && bike.x > gp.x0 - (TRIALS ? TUNE.EARLY : 9) && bike.x < gp.x0 + 1 && bike.grounded) nearGap = true;
+  if (K2K && racing && K.taught < 4) {            // the first few hazards of a first ride say when
+    const h = nextHazard(bike.x), d = h ? h.x - bike.x : 99;
+    nearGap = bike.grounded && !bike.dead && d > 2 && d < (h.gap ? 18 : 12);
+  }
   jumpPrompt.style.opacity = (racing && nearGap) ? '1' : '0';
   // pulsating "W" throttle prompt: flashes through the whole post-GO creep until the player takes off
   const showW = raceState === 'stage';
@@ -772,8 +895,13 @@ function frame(dt) {
     throttlePrompt.style.opacity = '0';
     throttlePrompt.style.animation = 'none';
   }
+  if (K2K && beam.isEnabled()) {
+    const a = bike.pitch; beam.position.set(renderX + Math.cos(a) * 0.86 - Math.sin(a) * 0.98 + 5.5, renderY + Math.sin(a) * 0.86 + Math.cos(a) * 0.98, 0); beam.rotation.z = a - 0.07;
+  }
+  if (K2K) { headlight.position.set(renderX + 0.9, renderY + 2.6, 0); headlight.direction.set(Math.cos(bike.pitch), Math.sin(bike.pitch) - 0.2, -0.05); }
   updateCamera(dt);
   scene.render();
+  keepStill();
 }
 // gate the opening state behind the Start screen instead of auto-arming on load: reveal the
 // buttons now that everything above is ready, and defer resetMission() to a click (or the
@@ -784,11 +912,15 @@ const startBtn = document.getElementById('startBtn');
 const fullRunBtn = document.getElementById('fullRunBtn');
 const modeDividerEl = document.getElementById('modeDivider');
 if (startLoadingEl) startLoadingEl.style.display = 'none';
-if (startBtn) startBtn.style.display = 'inline-block';
+if (startBtn) startBtn.style.display = K2K ? 'none' : 'inline-block';
+const k2kBtn = document.getElementById('k2kBtn');
+if (k2kBtn) k2kBtn.disabled = false;
+k2kBtn?.addEventListener('click', () => { if (K2K) beginRace(); else goToLegSelect(); });
 if (modeDividerEl) modeDividerEl.style.display = 'flex';
 if (fullRunBtn) fullRunBtn.style.display = 'inline-block';
 function beginRace() {
   if (startScreen) startScreen.style.display = 'none';
+  document.body.classList.add('riding');
   resetMission();       // now that camPos / renderX / acc are declared, arm the opening state (also starts engineLoop + bgm)
   // the physics/render loop reads mission state (checkpoints, elapsed, etc.) that only
   // exists after resetMission() runs, so it doesn't start until here
@@ -824,7 +956,7 @@ for (let i = 0; i < 8; i++) {
 document.body.appendChild(speedLines);
 
 window.__nx = {
-  scene, camera, engine, bike, input, L,
+  scene, camera, engine, bike, input, get L() { return L; }, k: K, swap: (i) => { swapStage(i); placeK2K(20); },
   advance: (sec) => { const n = Math.round(sec / PHYS_DT); for (let i = 0; i < n; i++) frame(PHYS_DT); },
   trials, slow: () => slow, stats: () => ({ crashes }),
   state: () => ({ raceState, elapsed, timeLeft, bonusEarned, finished, ended, x: bike.x }),
@@ -834,7 +966,8 @@ window.__nx = {
 // Placed at the end so every referenced binding (hud, input, jumpRequested, resetMission, ended) exists.
 // Minimal layout: JUMP (left) · THROTTLE/GAS (right) · ⟳ restart (bottom-center).
 // Pointer events → multi-touch (gas + jump) works; mouse still fine on hybrid devices.
-if (MOBILE) {
+if (K2K) window.addEventListener('pointerdown', (e) => { if (raceState === 'racing' && !e.target.closest?.('button,a')) { e.preventDefault(); jumpRequested = true; } });
+if (MOBILE && !K2K) {
   const style = document.createElement('style');
   style.textContent = `
     #touch { position:fixed; inset:0; z-index:7; pointer-events:none;

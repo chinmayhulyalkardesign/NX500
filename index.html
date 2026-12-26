@@ -23,16 +23,15 @@
       }
       #startBtn:hover { background: rgba(255, 46, 46, 0.12); }
       #fullRunBtn {
-        display: none; margin-top: 22px; font-family: monospace; font-size: 13px; font-weight: 700;
-        letter-spacing: 0.18em; padding: 11px 32px; background: #ff2e2e; border: 2px solid #ff2e2e;
-        color: #0a0a0a; cursor: pointer;
+        display: none; margin-top: 14px; font-family: monospace; font-size: 13px; padding: 10px 16px;
+        background: transparent; border: 0; color: #9a9ca0; text-decoration: underline; cursor: pointer;
       }
-      #fullRunBtn:hover { background: #ff5252; border-color: #ff5252; }
+      #fullRunBtn:hover { color: #f2f2f2; }
       #modeDivider {
         display: none; align-items: center; gap: 14px; margin-top: 26px; width: 260px;
       }
       #modeDivider .line { flex: 1; height: 1px; background: #333; }
-      #modeDivider .label { font-family: monospace; font-size: 10px; letter-spacing: 0.25em; color: #55575a; }
+      #modeDivider .label { font-family: monospace; font-size: 13px; color: #8a8c90; white-space: nowrap; }
       #legPicker { display: flex; gap: 12px; margin-top: 30px; flex-wrap: wrap; justify-content: center; }
       #legPicker .legBtn {
         font-family: monospace; font-size: 11px; letter-spacing: 0.16em; padding: 9px 16px;
@@ -73,7 +72,13 @@
         background: #edeef0; color: #17181a; font-family: monospace;
         font-size: 15px; letter-spacing: 0.18em; line-height: 2; padding: 0 12vw;
       }
-      @media (orientation: portrait) and (pointer: coarse) { #rotate { display: flex; } }
+      @media (orientation: portrait) and (pointer: coarse) { body.riding:not(.k2k) #rotate { display: flex; } }
+      body:not(.riding) .hud, body.k2k .hud { visibility: hidden; }
+      #k2kBtn { margin-top: 34px; font-family: monospace; padding: 18px 30px; background: #ff2e2e; border: 0; color: #0a0a0a; cursor: pointer; max-width: calc(100vw - 40px); }
+      #k2kBtn strong { display: block; font-size: clamp(17px, 4.6vw, 24px); letter-spacing: 0.03em; }
+      #k2kBtn span { display: block; font-size: 14px; margin-top: 6px; }
+      #k2kBtn:hover { background: #ff5252; } #k2kBtn:disabled { opacity: 0.45; cursor: default; }
+      #k2kBtn:focus-visible { outline: 2px solid #f2f2f2; outline-offset: 3px; }
       #credits { margin-top: 26px; font-size: 10px; letter-spacing: 0.06em; color: #85878b; }
       #credits a { color: inherit; }
       /* short screens (phones in landscape): tighten the menu so nothing is cut off */
@@ -83,6 +88,7 @@
         #legPicker .legBtn { padding: 9px 11px; font-size: 10px; letter-spacing: 0.08em; }
         #startLoading, #startBtn { margin-top: 14px; }
         #startBtn { padding: 9px 40px; }
+        #k2kBtn { margin-top: 12px; padding: 10px 24px; }
         #modeDivider { margin-top: 10px; }
         #fullRunBtn { margin-top: 10px; padding: 9px 28px; }
         #credits { margin-top: 10px; }
@@ -93,17 +99,18 @@
     <canvas id="c"></canvas>
     <div id="startScreen">
       <div class="title">NX500<br><span>— THE GAME —</span></div>
+      <button id="k2kBtn" disabled><strong>KASHMIR TO KANYAKUMARI</strong><span>3,613 km. One day. One life.</span></button>
+      <div id="modeDivider"><span class="line"></span><span class="label">or just enjoy the ride</span><span class="line"></span></div>
       <div id="legPicker">
-        <a class="legBtn" data-leg="pune" href="?leg=pune">01 · PUNE PLATEAU</a>
-        <a class="legBtn" data-leg="ghats" href="?leg=ghats">02 · INTO THE GHATS</a>
-        <a class="legBtn" data-leg="valley" href="?leg=valley">03 · MULSHI VALLEY</a>
-        <a class="legBtn" data-leg="kaas" href="?leg=kaas">04 · KAAS PLATEAU</a>
-        <a class="legBtn" data-leg="creeks" href="?leg=creeks">06 · CREEKS &amp; BACKWATERS</a>
+        <a class="legBtn" data-leg="pune" href="?leg=pune">Pune plateau</a>
+        <a class="legBtn" data-leg="ghats" href="?leg=ghats">Into the ghats</a>
+        <a class="legBtn" data-leg="valley" href="?leg=valley">Mulshi valley</a>
+        <a class="legBtn" data-leg="kaas" href="?leg=kaas">Kaas plateau</a>
+        <a class="legBtn" data-leg="creeks" href="?leg=creeks">Creeks &amp; backwaters</a>
       </div>
-      <div id="startLoading">LOADING…</div>
       <button id="startBtn">START</button>
-      <div id="modeDivider"><span class="line"></span><span class="label">OR</span><span class="line"></span></div>
-      <button id="fullRunBtn">★ TAKE A FULL RUN</button>
+      <div id="startLoading">Loading</div>
+      <button id="fullRunBtn">Pune to Kaas, non-stop</button>
       <div id="credits">Motorcycle based on <a href="https://sketchfab.com/3d-models/nx500-64c0d16390394f848e82af0c5f0ce81b" target="_blank" rel="noopener">“Nx500” by Hiamproyou1</a> · CC BY 4.0</div>
     </div>
     <div class="hud" id="time">0:00.0</div>

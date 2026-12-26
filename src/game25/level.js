@@ -262,7 +262,7 @@ function smooth(t) { return t * t * (3 - 2 * t); }
 export function computeLevel(leg) {
   const startX = -180;
   const heights = [], surfAt = [];
-  const waterZones = [], checkpoints = [], marks = { palms: [], boats: [], bridges: [] };
+  const waterZones = [], checkpoints = [], obstacles = [], marks = { palms: [], boats: [], bridges: [] };
   const biomes = [];
   let x = startX, baseY = 0, finishX = null;
   const emit = (y, surf) => { heights.push(y); surfAt.push(surf); x += DX; };
@@ -272,6 +272,7 @@ export function computeLevel(leg) {
     const surf = s.surface || 'tarmac';
     if (s.type === 'biome') { biomes.push({ x0: x, id: s.id }); continue; }
     if (s.type === 'checkpoint') { checkpoints.push({ x, bonus: s.bonus ?? 10 }); continue; }
+    if (s.type === 'obstacle') { obstacles.push({ x, kind: s.kind, w: s.w, h: s.h }); continue; }
     if (s.type === 'finish') { finishX = x; continue; }
     if (s.type === 'flat') { for (let i = 0; i < n; i++) emit(baseY, surf); }
     else if (s.type === 'rollers') { const a = s.amp ?? 0.7; for (let i = 0; i < n; i++) emit(baseY + a * Math.sin(i * DX * 0.5), surf); }
@@ -317,5 +318,5 @@ export function computeLevel(leg) {
 
   if (!biomes.length) biomes.push({ x0: startX, id: leg.id });
 
-  return { biomes, startX, finishX, profile, slopeAt, surfaceAt, waterAt, waterZones, checkpoints, marks, surfNameAt };
+  return { biomes, startX, finishX, profile, slopeAt, surfaceAt, waterAt, waterZones, checkpoints, obstacles, marks, surfNameAt };
 }
