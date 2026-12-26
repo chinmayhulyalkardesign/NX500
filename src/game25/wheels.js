@@ -13,7 +13,10 @@ export function splitWheel(part, which, scene) {
   const turn = [], stay = [];
   for (let i = 0; i < idx.length; i += 3) {
     const t = [idx[i], idx[i + 1], idx[i + 2]];
-    const inside = t.every((v) => Math.hypot(p[v * 3] - cx, p[v * 3 + 1] - cy) < r * 1.015 && Math.abs(p[v * 3 + 2]) < hz);
+    // the tread is slightly uneven, so allow more slack where there is no mudguard above it
+    const inside = t.every((v) => Math.hypot(p[v * 3] - cx, p[v * 3 + 1] - cy) < r * (p[v * 3 + 1] < cy + r * 0.3 ? 1.07 : 1.015) && Math.abs(p[v * 3 + 2]) < hz);
+    // slivers of torn tread around the front tyre belong to nothing: drop them
+    if (!inside && which === 'F' && t.every((v) => p[v * 3 + 1] < cy + r * 0.3 && Math.hypot(p[v * 3] - cx, p[v * 3 + 1] - cy) > r * 0.97)) continue;
     (inside ? turn : stay).push(...t);
   }
   const wheel = new Mesh('tyre' + which, scene), vd = new VertexData(), map = new Map(), pos = [];

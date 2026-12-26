@@ -290,6 +290,14 @@ export function buildLevel(scene, shadows, leg, { mobile = false } = {}) {
     waterStrip('lake', [-14, -22, -32, -48, -70, -100, ...(l.sea ? [-160, -260, -400] : [])].map((z) => [z, l.y, a - (z < -90 ? 260 : 0), b + (z < -90 ? 260 : 0), 0.90 + 0.14 * ss(-z, 14, 110), T]));
   }
 
+  const fallSites = [];
+  for (let x = startX + 34; x < finishX + 60; x += 118) {
+    if (!BIOMES[idAt(x)].falls) continue;
+    const spot = [0, 12, -12, 24, -24, 36].map((d) => x + d + rng() * 6).find((q) => BIOMES[idAt(q)].falls && !inChannel(q, -24, 20));
+    if (spot) fallSites.push(spot);
+  }
+  const byFall = (x, z) => fallSites.some((f) => (z > -24 ? Math.abs(x - f) < 9 : Math.abs(x - f) < 23 && z > -44));
+
   // ---------- planting ----------
   const propsAt = (x) => chunk(Math.min(X1 - 1, Math.max(X0, x))).props;
   const leafAt = (x, z) => at(x).leaf * (0.86 + 0.28 * rng()) + ss(-z, 14, 70) * 0.16;   // paler with distance
@@ -374,6 +382,7 @@ export function buildLevel(scene, shadows, leg, { mobile = false } = {}) {
         const near = (kind === 'grass' || kind === 'rocks' || kind === 'bush') && rng() < 0.28;
         const z = near ? 3.7 + rng() * 2 : lerp(Z[kind][0], Z[kind][1], kind === 'tree' ? k : k * k);
         if (inChannel(px, z, kind === 'huts' || kind === 'temple' ? 4 : 0)) continue;
+        if (kind !== 'grass' && !near && byFall(px, z)) continue;
         const y = land(px, z), lk = lakeAt(px);
         if (lk && y < lk.y + 0.25) continue;                                      // nothing grows under the lake
         if ((kind === 'huts' || kind === 'temple') && Math.abs(land(px + 2.5, z) - land(px - 2.5, z)) > 1.6) continue;
@@ -437,24 +446,82 @@ export function buildLevel(scene, shadows, leg, { mobile = false } = {}) {
   }
 
   // ---------- waterfalls down the ghat walls ----------
+  // A real cliff with a notch in its rim: the water comes over the lip, clings to the rock,
+  // breaks on two ledges and widens on the way down into a pool hidden in spray.
   let waterfallTexture = null;
-  const fallSites = [];
-  for (let x = startX + 26; x < finishX + 60; x += 100 / 1.1) if (BIOMES[idAt(x)].falls) fallSites.push(x + rng() * 22);
+  const spray = [];
   if (fallSites.length) {
-    const tex = new DynamicTexture('fallTex', { width: 64, height: 256 }, scene, true), c = tex.getContext();
-    c.fillStyle = '#e4e6e8'; c.fillRect(0, 0, 64, 256);
-    for (let i = 0; i < 90; i++) { c.fillStyle = i % 2 ? 'rgba(255,255,255,0.9)' : 'rgba(168,174,182,0.55)'; const x = rng() * 64, y = rng() * 256, h = 30 + rng() * 90; c.fillRect(x, y, 1 + rng() * 3, h); c.fillRect(x, y - 256, 1 + rng() * 2, h); }
-    tex.update(); tex.wrapU = tex.wrapV = Texture.WRAP_ADDRESSMODE; waterfallTexture = tex;
+    const tex = new DynamicTexture('fallTex', { width: 128, height: 512 }, scene, true), c = tex.getContext();
+    c.fillStyle = '#e9ebed'; c.fillRect(0, 0, 128, 512);
+    for (let i = 0; i < 260; i++) {        // long soft threads, wrapping top to bottom so the scroll has no seam
+      const x = rng() * 128, y = rng() * 512, h = 60 + rng() * 200, w = 0.8 + rng() * 3.2, v = rng() < 0.55 ? '255,255,255' : '176,183,191';
+      for (const oy of [0, -512]) { const gr = c.createLinearGradient(0, y + oy, 0, y + oy + h); gr.addColorStop(0, `rgba(${v},0)`); gr.addColorStop(0.5, `rgba(${v},0.75)`); gr.addColorStop(1, `rgba(${v},0)`); c.fillStyle = gr; c.fillRect(x, y + oy, w, h); }
+    }
+    tex.update(); tex.wrapU = tex.wrapV = Texture.WRAP_ADDRESSMODE; tex.anisotropicFilteringLevel = 8; waterfallTexture = tex;
     const mat = unlit('fallMat'); mat.diffuseTexture = tex;
+    const puffTex = new DynamicTexture('sprayTex', 128, scene, true), pc = puffTex.getContext();
+    pc.clearRect(0, 0, 128, 128);
+    for (let i = 0; i < 16; i++) { const x = 40 + rng() * 48, y = 46 + rng() * 36, r = 18 + rng() * 22, gr = pc.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, 'rgba(255,255,255,0.22)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); pc.fillStyle = gr; pc.fillRect(0, 0, 128, 128); }
+    puffTex.update(); puffTex.hasAlpha = true;
+    const puffMat = unlit('sprayMat'); puffMat.diffuseTexture = puffTex; puffMat.useAlphaFromDiffuseTexture = true; puffMat.disableDepthWrite = true;
+
     for (const x of fallSites) {
-      const z = -25, y0 = Math.min(land(x, z + 1), land(x - 2, z + 3), land(x + 2, z + 3)) - 0.4, H = 18 + rng() * 6, T = at(x).tint, g = propsAt(x);
-      // stepped basalt face with a cleft for the water
-      for (let i = 0; i < 26; i++) { const u = (rng() - 0.5) * 24, t = rng(), side = Math.abs(u) < 2 ? Math.sign(u || 1) * 3.4 : u, r = 2 + rng() * 1.9; g.blob(x + side, y0 + t * H * (1 - Math.abs(side) / 34), z - 1.6 - t * 3 - rng(), r * 1.2, r * 1.25, r * 0.8, grey(at(x).rock * (0.8 + t * 0.35), T), 0.26); }
-      for (let i = 0; i < 7; i++) { const r = 0.6 + rng() * 0.8; g.blob(x + (rng() - 0.5) * 6, y0 + 0.2, z + 1 + rng() * 2, r, r * 0.7, r, grey(at(x).rock, T), 0.3); }
-      const sheet = MeshBuilder.CreatePlane('fall', { width: 2.6 + rng() * 1.2, height: H, sideOrientation: 2 }, scene);
-      sheet.position.set(x, y0 + H / 2, z + 1.3); sheet.material = mat; sheet.isPickable = false;
-      const pool = MeshBuilder.CreateDisc('pool', { radius: 3, tessellation: 9, sideOrientation: 2 }, scene);
-      pool.rotation.x = Math.PI / 2; pool.scaling.y = 0.5; pool.position.set(x, y0 + 0.35, z + 2); pool.material = waterMat; pool.isPickable = false;
+      const T = at(x).tint, W = 21, z0 = -24, seed = x * 0.13, y0 = Math.min(land(x, z0 + 2), land(x - 6, z0 + 2), land(x + 6, z0 + 2)) - 0.5;
+      const H = 15 + rng() * 4, LIP = H * 0.86;
+      // rim height, dropping to a notch where the stream comes through
+      const rim = (u) => H * (1.06 - 0.75 * Math.pow(Math.abs(u) / W, 2.4)) + (fbm(u * 0.16 + seed, 2) - 0.42) * 7 * ss(Math.abs(u), 2, 6);
+      const top = (u) => lerp(LIP, Math.max(LIP + 0.9, rim(u)) * (1 - ss(Math.abs(u), W * 0.72, W)) - 2 * ss(Math.abs(u), W * 0.72, W), ss(Math.abs(u), 1.3, 3.1));
+      // how far the face steps back with height: sheer drops between two ledges
+      const step = (y) => 1.9 * ss(y / H, 0.30, 0.345) + 1.6 * ss(y / H, 0.60, 0.64) + (y / H) * 0.9;
+      const face = (u, y) => z0 - step(y + Math.sin(u * 0.5 + seed) * 0.5 * ss(Math.abs(u), 2, 5)) - 2.2 * Math.pow(Math.abs(u) / W, 2) * 3 + 0.9 * (1 - ss(Math.abs(u), 0, 2.6)) * -1;
+      const g = propsAt(x), COLS = 26, ROWS = 11, v0 = at(x).rock;
+      const P = [];
+      for (let i = 0; i <= COLS; i++) {
+        const u = (i / COLS * 2 - 1) * W, h = top(u), col = [];
+        for (let r = 0; r <= ROWS; r++) {
+          const f = r / ROWS, y = lerp(-5, h, f), rough = r === ROWS ? 0.2 : 1;
+          col.push([x + u + (noise(u * 0.9 + seed, r * 1.7) - 0.5) * 1.3 * rough, y0 + y, face(u, Math.max(0, y)) + (noise(u * 0.7 + seed + 9, r * 1.3) - 0.5) * 1.5 * (Math.abs(u) < 2.4 ? 0.15 : 1)]);
+        }
+        const back = land(x + u, z0 - 15);
+        col.push([x + u, y0 + h + 0.3 * noise(u, 7), z0 - 9], [x + u, Math.min(back, y0 + h) - 1, z0 - 17]);
+        P.push(col);
+      }
+      for (let i = 0; i < COLS; i++) for (let r = 0; r < P[0].length - 1; r++) {
+        const a = P[i][r], b = P[i + 1][r], d = P[i][r + 1], e = P[i + 1][r + 1], inside = [x, y0 + H * 0.3, z0 - 12];
+        const band = r >= ROWS ? 1.3 : 0.86 + 0.2 * ((r * 7) % 3) / 2, wet = 1 - 0.2 * (1 - ss(Math.abs((a[0] + b[0]) / 2 - x), 1.5, 4.5));   // lit tops, banded trap, damp rock by the water
+        g.tri(a, b, e, g.jit(grey(v0 * band * wet, T), 0.07), inside); g.tri(a, e, d, g.jit(grey(v0 * band * wet, T), 0.07), inside);
+      }
+      for (let i = 0; i < 9; i++) { const u = (i % 2 ? 1 : -1) * (4 + rng() * (W * 0.55)); make.bush(x + u, z0 - 7 - rng() * 2, y0 + top(u) + 0.1, T); }
+
+      // the water: three overlapping ribbons that follow the rock, each with its own wandering edges
+      const w = new Geo(rng), uv = [], N = 34;
+      const ribbon = (cx, half, from, to, lift, tone) => {
+        const main = cx === 0;
+        const row = (k) => {
+          const f = k / N, y = lerp(from, to, f), drop = (from - y) / H, hw = half * (0.62 + drop * 0.85) * (0.86 + 0.3 * noise(k * 0.55, cx * 3 + seed)) * (main ? 1 : ss(k, -0.5, 9));   // side strands peel off as a thread
+          const mx = cx * (1 + drop * 0.9) + (noise(k * 0.3, seed + cx) - 0.5) * 0.35, zz = Math.max(face(mx, y), face(mx, y + 0.9) + 0.5) + lift;    // leaps clear of each ledge
+          return [[x + mx - hw, y0 + y, zz - 0.12], [x + mx, y0 + y, zz + 0.12], [x + mx + hw, y0 + y, zz - 0.12], y];
+        };
+        for (let k = 0; k < N; k++) {
+          const A = row(k), Bq = row(k + 1), shade = (y) => tone * (0.93 + 0.12 * ss(1 - y / H, 0, 1));
+          for (const s of [0, 1]) for (const tri of [[A[s], A[s + 1], Bq[s + 1]], [A[s], Bq[s + 1], Bq[s]]]) { const v = shade(A[3]); w.tri(...tri, [v * T[0], v * T[1], v * T[2]], [x, y0, z0 - 30]); for (const q of tri) uv.push((q[0] - x) / 5 + cx, (q[1] - y0) / 13); }
+        }
+      };
+      ribbon(0, 1.25, LIP + 0.12, -1, 0.35, 0.98); ribbon(-0.75, 0.6, LIP * 0.97, -1, 0.5, 1.05); ribbon(0.85, 0.5, LIP * 0.62, -1, 0.55, 1.05);
+      // the stream arriving at the lip
+      const q = [[x - 1.2, y0 + LIP + 0.35, z0 - 9], [x + 1.2, y0 + LIP + 0.35, z0 - 9], [x + 0.85, y0 + LIP + 0.12, face(0, LIP) + 0.45], [x - 0.85, y0 + LIP + 0.12, face(0, LIP) + 0.45]];
+      for (const tri of [[q[0], q[1], q[2]], [q[0], q[2], q[3]]]) { w.tri(...tri, grey(0.97, T)); for (const p of tri) uv.push((p[0] - x) / 5, (p[2] - z0) / 13); }
+      const wm = w.mesh('fall', scene, mat); wm.setVerticesData('uv', new Float32Array(uv));
+
+      // pool, broken water and wet boulders at the foot
+      const pool = new Geo(rng), pz = z0 + 2.2, py = Math.max(y0 + 0.35, land(x, pz) + 0.1), ring = Array.from({ length: 13 }, (_, i) => { const a = i / 13 * 6.283, k = 0.8 + rng() * 0.4; return [x + Math.cos(a) * 4.6 * k, py, pz + Math.sin(a) * 2.4 * k]; });
+      const puv = []; ring.forEach((a, i) => { const t = [[x, py, pz], a, ring[(i + 1) % 13]]; pool.tri(...t, grey(0.98, T)); for (const p of t) puv.push(p[0] / 9, p[2] / 5); });
+      pool.mesh('pool', scene, waterMat).setVerticesData('uv', new Float32Array(puv));
+      for (let i = 0; i < 12; i++) { const a = rng() * 6.283, r = 0.35 + rng() * 0.75; g.blob(x + Math.cos(a) * (4 + rng() * 1.6), py, pz + Math.sin(a) * (2.1 + rng()), r * 1.2, r * 0.75, r, grey(v0 * 0.85, T), 0.3); }
+      for (const [dx, y, s, n] of [[0, py - y0 + 0.9, 5.5, 4], [0, H * 0.32 + 0.5, 3.2, 2], [0, H * 0.62 + 0.4, 2.4, 1]]) for (let i = 0; i < n; i++) {
+        const m = MeshBuilder.CreatePlane('spray', { width: s * 1.5, height: s, sideOrientation: 2 }, scene); m.material = puffMat; m.isPickable = false;
+        const bx = x + dx + (rng() - 0.5) * s * 0.7, by = y0 + y, bz = face(0, y) + 1.2 + i * 0.35; m.position.set(bx, by, bz); spray.push({ m, x: bx, y: by, ph: rng() * 6 });
+      }
     }
   }
 
@@ -585,7 +652,8 @@ export function buildLevel(scene, shadows, leg, { mobile = false } = {}) {
   const update = (dt, focusX) => {
     time += dt;
     for (const h of spin) h.rotation.z -= dt * 0.7;
-    if (waterfallTexture) waterfallTexture.vOffset = (waterfallTexture.vOffset + dt * 0.75) % 1;
+    if (waterfallTexture) waterfallTexture.vOffset = (waterfallTexture.vOffset + dt * 0.55) % 1;
+    for (const p of spray) { const k = 1 + 0.12 * Math.sin(time * 0.9 + p.ph); p.m.scaling.set(k, k, 1); p.m.position.x = p.x + Math.sin(time * 0.5 + p.ph) * 0.35; p.m.position.y = p.y + Math.sin(time * 0.7 + p.ph * 2) * 0.2; }
     glint.uOffset = (glint.uOffset + dt * 0.014) % 1;
     for (const q of mists) q.m.position.x = q.x + Math.sin(time * 0.05 * q.s + q.x) * 14;
     for (const b of birds) {

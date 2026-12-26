@@ -4,7 +4,8 @@ import { Skeleton, Bone, Matrix, VertexBuffer } from '@babylonjs/core';
 import { ss } from './geo.js';
 
 const GRIP = [0.24, 1.06], HIP = [-0.22, 0.97], NECK = [-0.01, 1.44];
-const REST = { x: 0, y: 0, lean: 0, head: 0 };
+const SIT = -0.075;          // the model hovers above its own saddle; this seats him
+const REST = { x: 0, y: SIT, lean: 0, head: 0 };
 
 export function createRiderRig(mesh, scene) {
   const p = mesh.getVerticesData(VertexBuffer.PositionKind), n = p.length / 3;
@@ -12,8 +13,8 @@ export function createRiderRig(mesh, scene) {
   for (let i = 0; i < n; i++) {
     const x = p[i * 3], y = p[i * 3 + 1];
     ix.set([0, 1, 2, 3], i * 4);
-    // the model's rider part also carries a few bits of fairing and the mirrors
-    if ((x > 0.1 && y < 0.98) || (x > 0.17 && y > 1.1 && y < 1.3) || (x < -0.4 && y < 0.62)) { ix[i * 4] = 4; wt[i * 4] = 1; continue; }
+    // the mirrors are part of the rider mesh but belong to the bike
+    if (x > 0.17 && y > 1.1 && y < 1.3) { ix[i * 4] = 4; wt[i * 4] = 1; continue; }
     const hand = 1 - ss(Math.hypot(x - GRIP[0], y - GRIP[1]), 0.07, 0.42), foot = 1 - ss(y, 0.52, 0.98);
     const hold = Math.max(hand, foot), free = 1 - hold;
     const head = ss(y + x * 0.5, 1.40, 1.50), torso = ss(y, 0.95, 1.3);
@@ -42,7 +43,7 @@ export function createRiderRig(mesh, scene) {
         t = { x: -0.07 - up * 0.05, y: 0.13, lean: 0.02 + up * 0.08, head: -s.pitch * 0.5 };
       } else {
         const climb = Math.max(0, s.slope);
-        t = { x: climb * 0.35 - s.brake * 0.05, y: 0.02 + s.rough * 0.05 - s.crouch * 0.09, lean: -climb * 0.9 - s.crouch * 0.22 - s.speed * 0.16 + s.brake * 0.14, head: -s.pitch * 0.35 + s.speed * 0.10 };
+        t = { x: climb * 0.35 - s.brake * 0.05, y: SIT + s.rough * 0.05 - s.crouch * 0.09, lean: -climb * 0.9 - s.crouch * 0.22 - s.speed * 0.16 + s.brake * 0.14, head: -s.pitch * 0.35 + s.speed * 0.10 };
       }
       t.y -= hit * 0.17; t.lean -= hit * 0.26; t.head += hit * 0.15;
       const h = Math.min(dt, 1 / 30);
