@@ -84,7 +84,10 @@ export function* buildLevelSteps(scene, shadows, leg, opts) {
   }
 }
 
-function* levelSteps(scene, shadows, leg, made, { mobile = false, apron = APRON_FULL, seed = 2025, joinL = false, joinR = false, cities = null, clean = false, last = false } = {}) {
+function* levelSteps(scene, shadows, leg, made, { mobile = false, apron = APRON_FULL, seed = 2025, joinL = false, joinR = false, cities = null, clean = false, last = false, widen = 0, both = false } = {}) {
+  // widen: stretch the road by this much each side and move everything beyond it outwards.
+  // both: land and scenery on both sides, for a level that is not seen from the side.
+  const wz = (z) => z + Math.sign(z) * widen * Math.min(1, Math.abs(z) / 2.7);
   const APRON = apron;
   const L = computeLevel(leg);
   const { startX, finishX, profile, surfNameAt, waterZones, checkpoints, obstacles, marks, biomes } = L;
@@ -184,14 +187,14 @@ function* levelSteps(scene, shadows, leg, made, { mobile = false, apron = APRON_
   const land = (x, z) => {
     const az = Math.abs(z), B = at(x), s = sample(S, x), n = fbm(x * 0.032 + 40, z * 0.05 + 11) - 0.42;
     let far;
-    if (z < 0) {
+    if (z < 0 || both) {
       far = s + B.back * ss(az, 7, 46) + n * B.relief * 2 * ss(az, 6, 30);
       if (B.wall) far -= 15 * ss(az, 11, 34) * (1 - cutting(x)) * Math.min(1, B.wall / 6);
       if (B.wall) far += B.wall * ss(az, 4.9, 7.4) * cutting(x) * (0.75 + 0.5 * noise(x * 0.35, z * 0.3));
       if (B.terrace > 0.4 && az > 8) far = lerp(far, s - Math.floor((az - 8) / 3.4) * 0.75, B.terrace * (1 - ss(az, 19, 24)));
       if (B.lake) { const lk = lakeAt(x); if (lk) far = lerp(far, lk.y - 1.6, ss(az + (noise(x * 0.045) - 0.5) * 9, 16, 25) * B.lake); }
     } else far = s - B.front * ss(z, 3.9, 15) + n * 1.4 * ss(z, 5, 12);
-    let y = lerp(under(x), far, z < 0 ? ss(az, 3.3, 8) : ss(az, 3.2, 6.5));
+    let y = lerp(under(x), far, z < 0 || both ? ss(az, 3.3, 8) : ss(az, 3.2, 6.5));
     for (const w of waterZones) {
       const d = Math.abs(x - w.mid - meander(w, z)) - w.half - az * 0.05;
       if (d > w.soft) continue;
@@ -204,7 +207,11 @@ function* levelSteps(scene, shadows, leg, made, { mobile = false, apron = APRON_
   const CH = 48, chunks = new Map();
   const chunk = (x) => {
     const k = Math.floor((x - X0) / CH);
-    if (!chunks.has(k)) chunks.set(k, { land: new Geo(rng), road: new Geo(rng), props: new Geo(rng), lamps: new Geo(rng) });
+    if (!chunks.has(k)) {
+      const c = { land: new Geo(rng), road: new Geo(rng), props: new Geo(rng), lamps: new Geo(rng) };
+      if (widen) for (const g of Object.values(c)) g.warp = wz;
+      chunks.set(k, c);
+    }
     return chunks.get(k);
   };
 
@@ -217,7 +224,7 @@ function* levelSteps(scene, shadows, leg, made, { mobile = false, apron = APRON_
   }
   xs.push(X1);
   const zBack = [-2.1, -2.9, -3.7, -4.9, -6.1, -7.4, -9.2, -11.4, -14.8, -18.2, -21.6, -25, -30, -37, -46, -58, -74, -92];
-  const zFront = [2.1, 2.9, 3.7, 5, 6.6, 9, 12, 17, 25, 38];
+  const zFront = both ? zBack.map((z) => -z) : [2.1, 2.9, 3.7, 5, 6.6, 9, 12, 17, 25, 38];
   for (const rows of [zBack, zFront]) {
     let prev = null;
     for (let i = 0; i < xs.length; i++) {
@@ -415,6 +422,11 @@ function* levelSteps(scene, shadows, leg, made, { mobile = false, apron = APRON_
     tower(x, z, y, T) {
       const g = propsAt(x), lm = lampsAt(x), w = 5 + rng() * 5, d = 5 + rng() * 3, floors = 4 + Math.floor(rng() * rng() * 16 + ss(-z, 20, 60) * 5), h = floors * 1.5, v = 0.58 + rng() * 0.22 + ss(-z, 20, 70) * 0.1;
       g.box(x, y + h / 2 - 1, z, w, h + 2, d, grey(v, T)); g.box(x + (rng() - 0.5) * w * 0.4, y + h + 0.6, z, w * 0.3, 1.4, d * 0.4, grey(v * 0.85, T));
+      if (both) {      // from the road you see the end wall and the side facing you
+        const side = z > 0 ? -1 : 1, nd = Math.floor(d / 1.25);
+        for (let f = 0; f < floors; f++) for (let k = 0; k < nd; k++) { const cz = z - d / 2 + (k + 0.5) * (d / nd), cy = y + 0.75 + f * 1.5, xx = x - w / 2 - 0.03; g.quad([xx, cy - 0.38, cz - 0.36], [xx, cy - 0.38, cz + 0.36], [xx, cy + 0.38, cz + 0.36], [xx, cy + 0.38, cz - 0.36], grey(rng() < 0.3 ? 0.42 : 0.26, T), [x, cy, cz]); }
+        if (side < 0) for (let f = 0; f < floors; f++) for (let k = 0; k < Math.floor(w / 1.25); k++) { const cx = x - w / 2 + (k + 0.5) * (w / Math.floor(w / 1.25)), cy = y + 0.75 + f * 1.5, zz = z - d / 2 - 0.03; g.quad([cx - 0.36, cy - 0.38, zz], [cx + 0.36, cy - 0.38, zz], [cx + 0.36, cy + 0.38, zz], [cx - 0.36, cy + 0.38, zz], grey(0.28, T), [cx, cy, z]); }
+      }
       const cols = Math.floor(w / 1.25);
       for (let f = 0; f < floors; f++) for (let c = 0; c < cols; c++) {
         const cx = x - w / 2 + (c + 0.5) * (w / cols), cy = y + 0.75 + f * 1.5, zz = z + d / 2 + 0.03, a = [[cx - 0.36, cy - 0.38, zz], [cx + 0.36, cy - 0.38, zz], [cx + 0.36, cy + 0.38, zz], [cx - 0.36, cy + 0.38, zz]];
@@ -442,7 +454,7 @@ function* levelSteps(scene, shadows, leg, made, { mobile = false, apron = APRON_
       }
     },
     huts(x, z, y, T) {
-      const g = propsAt(x), w = 3 + rng() * 1.6, d = 2.6, h = 1.7, yaw = (rng() - 0.5) * 0.5, c = Math.cos(yaw), s = Math.sin(yaw);
+      const g = propsAt(x), w = 3 + rng() * 1.6, d = 2.6, h = 1.7, yaw = (rng() - 0.5) * 0.5 + (z > 0 ? Math.PI : 0), c = Math.cos(yaw), s = Math.sin(yaw);
       const P = (lx, ly, lz) => [x + lx * c - lz * s, y + ly, z + lx * s + lz * c];
       g.box(x, y + h / 2 - 0.4, z, w, h + 0.8, d, grey(0.88, T), yaw);
       const e = w / 2 + 0.45, f = d / 2 + 0.55, from = P(0, h - 1, 0), rc = grey(at(x).rock * 0.75, T);
@@ -475,7 +487,8 @@ function* levelSteps(scene, shadows, leg, made, { mobile = false, apron = APRON_
         const px = x + rng() * 10, k = rng();
         // some low planting on the near verge gives parallax without ever covering the bike
         const near = (kind === 'grass' || kind === 'rocks' || kind === 'bush') && rng() < 0.28;
-        const z = near ? 3.7 + rng() * 2 : lerp(Z[kind][0], Z[kind][1], kind === 'tree' || kind === 'pine' || kind === 'crop' || kind === 'tower' ? k : k * k);
+        let z = near ? 3.7 + rng() * 2 : lerp(Z[kind][0], Z[kind][1], kind === 'tree' || kind === 'pine' || kind === 'crop' || kind === 'tower' ? k : k * k);
+        if (both && !near && rng() < 0.5) z = -z;
         if (clean && (kind === 'rocks' || kind === 'bush') && Math.abs(z) < 8.5) continue;      // nothing beside the road that could pass for a hazard on it
         if (inChannel(px, z, ['huts', 'temple', 'tower', 'gopuram', 'stack'].includes(kind) ? 6 : 0)) continue;
         if (kind !== 'grass' && !near && byFall(px, z)) continue;
@@ -631,7 +644,7 @@ function* levelSteps(scene, shadows, leg, made, { mobile = false, apron = APRON_
     if (!BIOMES[idAt(x)].turbines) continue;
     const px = x + rng() * 34, z = -48 - rng() * 30, y = land(px, z), T = at(px).tint, H = 19 + rng() * 6, g = propsAt(px);
     g.beam([px, y - 1, z], [px, y + H, z], 0.5, 0.26, grey(0.80, T), 8); g.box(px, y + H, z + 0.3, 0.8, 0.8, 2, grey(0.74, T));
-    const hub = new TransformNode('hub', scene); hub.position.set(px, y + H, z + 1.5); hub.rotation.z = rng() * 2;
+    const hub = new TransformNode('hub', scene); hub.position.set(px, y + H, wz(z + 1.5)); hub.rotation.z = rng() * 2;
     const bg = new Geo(rng); bg.blob(0, 0, 0, 0.5, 0.5, 0.5, grey(0.7, T), 0.05);
     for (let b = 0; b < 3; b++) { const a = b * 2.0944, c = Math.cos(a), s = Math.sin(a), R = (r, w) => [c * r - s * w, s * r + c * w, 0]; bg.tri(R(0.3, -0.2), R(2, 0.85), R(10, 0), grey(0.86, T), [0, 0, -1]); bg.tri(R(0.3, -0.2), R(2, -0.25), R(10, 0), grey(0.72, T), [0, 0, -1]); }
     const m = bg.mesh('blades', scene, landMat); m.unfreezeWorldMatrix(); m.doNotSyncBoundingInfo = false; m.parent = hub;
@@ -649,6 +662,7 @@ function* levelSteps(scene, shadows, leg, made, { mobile = false, apron = APRON_
     hill: (x, i) => 0.22 + 0.95 * Math.pow(fbm(x * 0.013 + i * 23.1), 1.25),
     head: (x, i) => { const n = fbm(x * 0.010 + i * 11.9); return 0.95 * ss(n, 0.47, 0.62) - 0.12 + 0.05 * noise(x * 0.09, i); },
   };
+  const ridgeMeshes = [];
   const LAYERS = [{ z: -88, d: 26, v: 0.60 }, { z: -128, d: 34, v: 0.70 }, { z: -182, d: 42, v: 0.79 }, { z: -250, d: 50, v: 0.86 }];
   const ridgeH = (x, i) => { const [a, b, t] = mixAt(x); return lerp(a.ridge[i] * SHAPES[a.shape](x, i), b.ridge[i] * SHAPES[b.shape](x, i), t); };
   const ridgeBase = (x) => { const lk = lakeAt(x), s = sample(SW, x) - at(x).front * 0.5; return lk ? lerp(s, lk.y, at(x).lake) : s; };
@@ -656,7 +670,7 @@ function* levelSteps(scene, shadows, leg, made, { mobile = false, apron = APRON_
   for (let i = 0; i < LAYERS.length; i++) {
     const ly = LAYERS[i], pad = 60 + i * 80, padL = joinL ? 4 : pad, padR = joinR ? 4 : pad, step = 3 + i * 1.2, ROWS = 9;
     let g = new Geo(rng), prev = null, seg = 0;
-    const flush = () => { const m = g.mesh('ridge' + i, scene, skyMat); if (m) m.applyFog = false; g = new Geo(rng); };
+    const flush = () => { const m = g.mesh('ridge' + i, scene, skyMat); if (m) { m.applyFog = false; ridgeMeshes.push(m); } g = new Geo(rng); };
     for (let x = X0 - padL; x <= X1 + padR; x += step) {
       if (seg % 5 === 0) yield;
       const cx = Math.min(X1, Math.max(X0, x)), h = ridgeH(x, i), base = ridgeBase(cx), B = at(cx), hz = hazeAt(cx);
@@ -679,6 +693,10 @@ function* levelSteps(scene, shadows, leg, made, { mobile = false, apron = APRON_
       }
       prev = col;
       if (++seg % 40 === 0) flush();
+    }
+    if (both) {
+      flush(); yield;
+      for (const m of ridgeMeshes.splice(0)) { const c = m.clone(m.name + 'R'); c.scaling.z = -1; c.position.x = 37; c.applyFog = false; c.unfreezeWorldMatrix(); }
     }
     // a hill fort on the second skyline of the tableland (Sinhagad country)
     if (i === 1) for (let x = startX + 20; x < finishX; x += 9) {
@@ -758,19 +776,19 @@ function* levelSteps(scene, shadows, leg, made, { mobile = false, apron = APRON_
   chunks.clear();
 
   // ---------- hazards, checkpoints, finish, start gantry ----------
-  const solid = (name, w, h, d, x, y, z, mat) => { const m = MeshBuilder.CreateBox(name, { width: w, height: h, depth: d }, scene); m.position.set(x, y, z); m.material = mat; m.isPickable = false; shadows.addShadowCaster(m); return m; };
+  const solid = (name, w, h, d, x, y, z, mat) => { const m = MeshBuilder.CreateBox(name, { width: w, height: h, depth: d > 4 ? d + widen * 2 : d }, scene); m.position.set(x, y, wz(z)); m.material = mat; m.isPickable = false; shadows.addShadowCaster(m); return m; };
   for (const w of waterZones) {
     for (const bx of [w.x0, w.x1]) for (const bz of [-2.95, 2.95]) solid('hazard', 0.16, 1.1, 0.16, bx, w.surfaceY + 0.5, bz, redMat);
     if (w.type === 'gap') solid('takeoff', 0.4, 0.08, 5.4, w.x0, w.surfaceY + 0.03, 0, redMat);   // jump here
   }
   const arch = (ax, mat) => {
     const y = profile(ax);
-    for (const z of [-3.05, 3.05]) { solid('archPost', 0.2, 4.2, 0.2, ax, y + 1.9, z, blackMat); solid('archFoot', 0.6, 0.3, 0.6, ax, y + 0.05, z, blackMat); }
-    return solid('archBeam', 0.2, 0.42, 6.5, ax, y + 4.0, 0, mat);
+    for (const z of [-3.05, 3.05]) { solid('archPost', 0.2, widen ? 5.6 : 4.2, 0.2, ax, y + (widen ? 2.6 : 1.9), z, blackMat); solid('archFoot', 0.6, 0.3, 0.6, ax, y + 0.05, z, blackMat); }
+    return solid('archBeam', 0.2, 0.42, 6.5, ax, y + (widen ? 5.4 : 4.0), 0, mat);
   };
   const checkMarkers = checkpoints.map((c) => ({ x: c.x, mesh: arch(c.x, redMat) }));
-  if (!cities || last) { arch(finishX, redMat); solid('finishBeam2', 0.2, 0.42, 6.1, finishX, profile(finishX) + 3.3, 0, redMat);
-    const g = new Geo(rng);      // chequered finish line
+  if (!cities || last) { arch(finishX, redMat); solid('finishBeam2', 0.2, 0.42, 6.1, finishX, profile(finishX) + (widen ? 4.7 : 3.3), 0, redMat);
+    const g = new Geo(rng); if (widen) g.warp = wz;      // chequered finish line
     for (let i = 0; i < 3; i++) for (let j = 0; j < 12; j++) decal(g, finishX + i * 0.45, finishX + (i + 1) * 0.45, -2.7 + j * 0.45, -2.25 + j * 0.45, (i + j) % 2 ? 0.1 : 1, [1, 1, 1], 0.03);
     const m = g.mesh('chequer', scene, landMat); m.receiveShadows = true;
   }
@@ -791,7 +809,7 @@ function* levelSteps(scene, shadows, leg, made, { mobile = false, apron = APRON_
   if (!joinL) arch(startX, blackMat);
   const lampOffMat = flat('lampOff', Color3.FromHexString('#26282c'));
   const lampOnMat = flat('lampOn', RED, 0.2); lampOnMat.emissiveColor = RED.scale(0.55);
-  const startLamps = joinL ? [] : [-1, 0, 1].map((i) => solid('lamp', 0.36, 0.36, 0.95, startX, profile(startX) + 4.4, i * 1.7, lampOffMat));
+  const startLamps = joinL ? [] : [-1, 0, 1].map((i) => solid('lamp', 0.36, 0.36, 0.95, startX, profile(startX) + (widen ? 5.8 : 4.4), i * 1.7, lampOffMat));
 
   // ---------- per-frame life ----------
   let time = 0;
@@ -829,5 +847,5 @@ function* levelSteps(scene, shadows, leg, made, { mobile = false, apron = APRON_
   const setActive = (on) => { for (const m of made.m) m.setEnabled(on); };
 
   return { ...L, checkMarkers, startLamps, lampOnMat, lampOffMat, update, atmosphereAt, setDaylight, setActive, dispose, groundLine: (x) => sample(S, x),
-    groundAt: (x, z) => (Math.abs(z) < 3 ? profile(x) : land(x, z)) };
+    groundAt: (x, z) => { const q = Math.abs(z) < 2.7 + widen ? z * 2.7 / (2.7 + widen) : z - Math.sign(z) * widen; return Math.abs(q) < 3 ? profile(x) : land(x, q); } };
 }

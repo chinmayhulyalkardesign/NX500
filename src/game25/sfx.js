@@ -47,6 +47,10 @@ export function createSfx(audioEngine) {
     crash() { tone(95, 26, 0.6, 0.8); hiss('lowpass', 5200, 240, 0.38, 0.5); hiss('highpass', 4200, 7600, 0.5, 0.15, 0.02); glass(34, 0.75, 0.085); },
     body() { tone(80, 34, 0.25, 0.4); hiss('highpass', 3000, 6000, 0.25, 0.12); glass(18, 0.4, 0.06, 1400); },
     respawn() { hiss('bandpass', 400, 3800, 0.18, 0.6, 0, 1.2); tone(330, 495, 0.12, 0.10); },
+    // a vehicle going by: closer and faster is louder, long ones take longer
+    pass(gap, speed, len) { const k = Math.min(1, speed / 45) * Math.max(0.15, 1 - gap / 5); if (k < 0.03) return; hiss('bandpass', 900 + speed * 22, 220, 0.22 + len / Math.max(14, speed), 0.75 * k, 0, 0.8); if (len > 5) tone(74, 46, 0.4, 0.4 * k); },
+    // the musical horn of a goods carrier, or the thin beep of a car
+    horn(kind) { const big = kind === 'truck' || kind === 'bus'; for (const [f, at] of big ? [[311, 0], [392, 0.17], [311, 0.34], [392, 0.51]] : [[520, 0], [520, 0.2]]) { tone(f, f, 0.15, 0.13, { type: 'sawtooth', at }); tone(f * 1.26, f * 1.26, 0.15, 0.09, { type: 'sawtooth', at }); } },
     checkpoint() { tone(523, 523, 0.3, 0.12); tone(784, 784, 0.5, 0.12, { at: 0.09 }); },
     count(go) { tone(go ? 880 : 440, go ? 880 : 440, go ? 0.5 : 0.14, 0.13); },
   };

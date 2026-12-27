@@ -13,18 +13,21 @@ import { createRiderRig } from './riderRig.js';
 import { splitWheel } from './wheels.js';
 import { createSfx } from './sfx.js';
 import { LEG_K2K, STAGES, CITIES, TOTAL_KM, NAME, makeStage, daylightAt, earlyFor, todaySeed, K_HOP, V_ROLL, V_SLOW, vMaxFor, START_BONUS, BANK, timeFor, cityAfter } from './k2k.js';
+import { LEG_OVERTAKE, createOvertake, WIDEN } from './overtake.js';
 import { createK2KUI } from './k2kui.js';
 
 // ---------- leg selection ----------
 // resolved before any Babylon object is constructed, since the whole scene is built once at
 // module load; the Start screen's leg picker just navigates to the right ?leg= URL.
-const LEGS = { [LEG_PUNE.id]: LEG_PUNE, [LEG_GHATS.id]: LEG_GHATS, [LEG_VALLEY.id]: LEG_VALLEY, [LEG_KAAS.id]: LEG_KAAS, [LEG_CREEKS.id]: LEG_CREEKS, [LEG_FULL.id]: LEG_FULL, [LEG_K2K.id]: LEG_K2K };
+const LEGS = { [LEG_PUNE.id]: LEG_PUNE, [LEG_GHATS.id]: LEG_GHATS, [LEG_VALLEY.id]: LEG_VALLEY, [LEG_KAAS.id]: LEG_KAAS, [LEG_CREEKS.id]: LEG_CREEKS, [LEG_FULL.id]: LEG_FULL, [LEG_K2K.id]: LEG_K2K, [LEG_OVERTAKE.id]: LEG_OVERTAKE };
 const DEFAULT_LEG_ID = 'k2k';    // the front door: one tap to play, nothing to choose
 const legIdParam = new URLSearchParams(location.search).get('leg');
 const CURRENT_LEG_ID = LEGS[legIdParam] ? legIdParam : DEFAULT_LEG_ID;
 const CURRENT_LEG = LEGS[CURRENT_LEG_ID];
 const TRIALS = CURRENT_LEG.rules === 'trials';
 const K2K = CURRENT_LEG_ID === 'k2k';
+const BEHIND = CURRENT_LEG.view === 'behind';       // seen from behind the rider, who steers
+if (BEHIND) document.body.classList.add('upright');
 if (K2K) document.body.classList.add('k2k');
 let seed = todaySeed();
 document.querySelectorAll('.card[data-leg]').forEach((el) => {
@@ -117,7 +120,7 @@ const stageOpts = (i, leg) => {
   return { mobile: MOBILE, apron: K_APRON, seed: i + 1, joinL: i > 0, joinR: i < STAGES.length - 1, last: i === STAGES.length - 1, clean: true, cities: CITIES.filter((c) => c.km > st.km0 && c.km <= st.km1).map((c) => ({ name: c.name, x: leg.x0 + Math.min(len - 4, (c.km - st.km0) / (st.km1 - st.km0) * len) })) };
 };
 const stage0 = K2K ? makeStage(0, seed) : null;
-let L = buildLevel(scene, shadows, K2K ? stage0 : CURRENT_LEG, K2K ? stageOpts(0, stage0) : { mobile: MOBILE });
+let L = buildLevel(scene, shadows, K2K ? stage0 : CURRENT_LEG, K2K ? stageOpts(0, stage0) : BEHIND ? { mobile: MOBILE, apron: 170, clean: true, widen: WIDEN, both: true } : { mobile: MOBILE });
 // the long road is a chain of stages; ask whichever one x is on
 let prevL = null, nextL = null;
 const on = (x) => (nextL && x >= L.finishX ? nextL : prevL && x < L.startX ? prevL : L);
@@ -261,8 +264,8 @@ const susp = { y: 0, v: 0 };
 const CALM = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const AIR_SLOW = 0.68, BIG_AIR = 1.25;   // a light touch, and only on the big jumps
 const WRECK_T = 0.32;                    // seconds you see the bike burst before you are riding again
-const poseMatrix = (px, py, a) => (p) => { const c = Math.cos(a), s = Math.sin(a); return [px + p[0] * c - p[1] * s, py + p[0] * s + p[1] * c, p[2]]; };
-const trials = TRIALS ? createTrials(live, bike, {
+const poseMatrix = (px, py, a, z = bike.z || 0) => (p) => { const c = Math.cos(a), s = Math.sin(a); return [px + p[0] * c - p[1] * s, py + p[0] * s + p[1] * c, p[2] + z]; };
+const rideEvents = {
   launch(hopped) { if (hopped) sfx.hop(); },
   land(impact, air) {
     susp.v -= Math.min(3.4, impact * 0.42); rig.impact(Math.min(1.2, impact / 7));
@@ -274,14 +277,18 @@ const trials = TRIALS ? createTrials(live, bike, {
     const a = bike.pitch, place = poseMatrix(bike.x, bike.y + 0.02, a);
     debris.burst('red', bodyPoints.map(place), [vx, Math.max(vy, 0)], 2.6, 0.18);
     for (const m of [bodyMesh, wheelF, wheelR, ...frameParts]) m.setEnabled(false);
-    loose.forEach((w, i) => { const p = place([i ? -0.69 : 0.69, 0.375, 0]); w.m.setEnabled(true); w.live = true; w.p = [p[0], p[1] + 0.1, 0]; w.v = [vx * (0.55 + 0.35 * (1 - i)), 3 + Math.random() * 2.4, (i ? -1 : 1) * (0.6 + Math.random())]; });
+    loose.forEach((w, i) => { const p = place([i ? -0.69 : 0.69, 0.375, 0]); w.m.setEnabled(true); w.live = true; w.p = [p[0], p[1] + 0.1, p[2]]; w.v = [vx * (0.55 + 0.35 * (1 - i)), 3 + Math.random() * 2.4, (i ? -1 : 1) * (0.6 + Math.random())]; });
     const h = place([-0.15, 1.05, 0]);
-    Object.assign(thrown, { live: true, p: [h[0], Math.max(h[1], profile(h[0]) + 1.15), 0], v: [vx * 0.9 + 2, 5.2, 0.7], a: Math.min(a, 0.5), w: -5.2 });
+    Object.assign(thrown, { live: true, p: [h[0], Math.max(h[1], profile(h[0]) + 1.15), h[2]], v: [vx * 0.9 + 2, 5.2, 0.7], a: Math.min(a, 0.5), w: -5.2 });
     rig.thrown(true); riderMesh.parent = thrownNode; riderMesh.position.set(0.15, -1.05, 0);
-    sfx.crash(); if (!K2K) showFlash(reason, 900, '#ff2e2e');
+    sfx.crash(); if (!K2K) showFlash(BEHIND ? `${reason}  +3 s` : reason, 900, '#ff2e2e');
+    if (BEHIND) { elapsed += 3; timeLeft -= 3; }      // otherwise not steering at all is the quickest way to Gwalior
     bike.v = 0; bike.vx = 0; bike.vy = 0;
   },
-}) : null;
+  pass(gap, speed, len) { sfx.pass(gap, speed, len); },
+  horn(kind) { sfx.horn(kind); },
+};
+const trials = !TRIALS ? null : BEHIND ? createOvertake(L, bike, scene, shadows, rideEvents) : createTrials(live, bike, rideEvents);
 const rig = TRIALS ? createRiderRig(riderMesh, scene) : null;
 const bodyPoints = TRIALS ? sampleShape(bodyMesh, 0.15) : null;
 const riderPoints = TRIALS ? sampleShape(riderMesh, 0.17).filter((p) => p[0] < 0.1 || p[1] > 1) : null;
@@ -293,12 +300,16 @@ const loose = TRIALS ? [wheelF, wheelR].map((w) => { const m = w.clone('looseWhe
 function updateSlow(dt) {
   if (!TRIALS) return;
   if (K2K) { slow += ((bike.dead && deadT < 1 ? 0.28 : 1) - slow) * (1 - Math.exp(-dt * (bike.dead ? 30 : 6))); return; }   // only the ending slows
+  if (BEHIND) { slow += ((bike.dead ? 0.45 : 1) - slow) * (1 - Math.exp(-dt * 12)); return; }
   const big = raceState === 'racing' && !bike.dead && !bike.grounded && bike.landing && bike.airTotal > BIG_AIR;
   const want = big && bike.airT > 0.12 && bike.landing.t > 0.22 ? AIR_SLOW : 1;
   slow += (want - slow) * (1 - Math.exp(-dt * 7));
   if (want === 1 && slow > 0.985) slow = 1;
 }
 function trialsRespawn() {
+  if (BEHIND) {
+    trials.respawn(); restoreModel(); prev = null; slow = 1; renderX = bike.x; renderY = bike.y; renderZ = bike.z; behind.set = true; sfx.respawn(); return;
+  }
   const x = trials.respawnX(lastCP);
   bike.reset(); trials.reset();
   bike.x = x; bike.y = profile(x); bike.pitch = Math.atan(slopeAt(x)); bike.v = TUNE.RESPAWN_V;
@@ -333,7 +344,7 @@ function updateTrialsFx(dt, wdt) {
     const gy = on(thrown.p[0]).groundAt(thrown.p[0], thrown.p[2]) + 0.42;
     thrownNode.position.set(...thrown.p); thrownNode.rotation.z = thrown.a;
     if (thrown.p[1] < gy) {            // the rider breaks like everything else in this world
-      const at = poseMatrix(thrown.p[0], thrown.p[1], thrown.a);
+      const at = poseMatrix(thrown.p[0], thrown.p[1], thrown.a, thrown.p[2]);
       debris.burst('black', riderPoints.map((p) => at([p[0] + 0.15, p[1] - 1.05, p[2]])), thrown.v, 2.2, 0.15);
       thrown.live = false; riderMesh.setEnabled(false); sfx.body(); shake = Math.max(shake, 0.18);
     }
@@ -440,9 +451,12 @@ function creepBike(dt) {
 
 // render sync: the mesh follows an interpolated position so motion stays smooth
 // regardless of how many fixed physics steps a given render frame consumed.
-function syncModel(x, y, pitch, bump, wheel) {
-  model.position.set(x, y + 0.02 + bump, 0);
-  model.rotationQuaternion = Quaternion.RotationYawPitchRoll(0, 0, pitch);
+let renderZ = 0;
+function syncModel(x, y, pitch, bump, wheel, z = bike.z || 0, lean = bike.lean || 0, yaw = bike.yaw || 0) {
+  renderZ = z;
+  model.position.set(x, y + 0.02 + bump, z);
+  model.rotationQuaternion = Quaternion.RotationYawPitchRoll(-yaw, lean, pitch);
+  if (BEHIND) model.setEnabled(!(bike.grace > 0 && Math.floor(bike.grace * 9) % 2));      // blinking: nothing can hit you yet
   if (wheelF) wheelF.rotation.z = wheel;
   if (wheelR) wheelR.rotation.z = wheel;
 }
@@ -450,7 +464,7 @@ function syncModel(x, y, pitch, bump, wheel) {
 // ---------- input ----------
 const input = { throttle: false, brake: false };
 let jumpRequested = false;
-const KEYMAP = { w: 'throttle', arrowup: 'throttle', s: 'brake', arrowdown: 'brake' };
+const KEYMAP = { w: 'throttle', arrowup: 'throttle', s: 'brake', arrowdown: 'brake', ...(BEHIND ? { a: 'left', arrowleft: 'left', d: 'right', arrowright: 'right' } : {}) };
 window.addEventListener('keydown', (e) => {
   const k = KEYMAP[e.key.toLowerCase()];
   if (k) { input[k] = true; e.preventDefault(); }   // take-off (stage → racing) is handled in frame() so a held W launches at GO too
@@ -466,6 +480,7 @@ const hud = {
   state: document.getElementById('state'), dist: document.getElementById('dist'), msg: document.getElementById('msg'),
 };
 const hintEl = document.getElementById('hint');
+if (BEHIND) hintEl.textContent = 'W gas · S brake · A / D steer · R restart';
 let titleEl = null;
 function showTitle(title, subtitle) {
   if (!titleEl) {
@@ -536,6 +551,7 @@ function resetMission() {
   bike.reset();
   if (TRIALS) { trials.restart(); restoreModel(); debris.clear(); for (const w of loose) { w.live = false; w.m.setEnabled(false); } crashes = 0; slow = 1; }
   prev = null;
+  behind.set = true;
   bike.x = startX - APPROACH_D; bike.v = V0;   // spawn far down the track; roll-in decelerates to the line by GO
   lastCP = startX;
   // snap camera + interpolation to the FAR establishing pose the cinematic roll-in tracks in from
@@ -656,7 +672,24 @@ const glide = (o, target, time, dt) => { const w = 2 / time, x = w * dt, e = 1 /
 // height of the road as if it had no holes: what the camera follows, so a gap never drags it down
 let chaseF = 0; const chaseY = { y: 0, v: 0 }, chaseR = { y: 0, v: 0 };
 const roadLine = (x) => on(x).groundLine(x);
+// behind the rider: follows across the road a little late, leans a touch, and backs off with speed
+const behind = { set: true, y: { y: 0, v: 0 }, a: { y: 0, v: 0 }, z: { y: 0, v: 0 }, f: 0, roll: 0 };
+function behindCamera(dt) {
+  const g = roadLine(renderX), f1 = Math.min(1, bike.v / 32), tall = engine.getRenderWidth() < engine.getRenderHeight() * 0.85;
+  if (behind.set) { behind.set = false; behind.y = { y: g, v: 0 }; behind.a = { y: roadLine(renderX + 14), v: 0 }; behind.z = { y: renderZ, v: 0 }; }
+  if (!bike.dead) behind.f += (f1 - behind.f) * (1 - Math.exp(-dt * 2.5));
+  const f = behind.f, y = glide(behind.y, g, 0.25, dt), a = glide(behind.a, roadLine(renderX + 14), 0.3, dt), z = glide(behind.z, renderZ, 0.16, dt);
+  const out = raceState === 'finish' ? Math.min(1, finishT / 4) : 0;
+  const back = (tall ? 9.4 : 6.6) + f * (tall ? 2.6 : 1.9) + out * 9, up = (tall ? 4.0 : 2.85) + f * 0.4 + out * 5;
+  camera.position.copyFromFloats(renderX - back, y + up, z * 0.86); camPos.copyFrom(camera.position);
+  camera.setTarget(new Vector3(renderX + 12, a * 0.6 + y * 0.4 + 1.05, z * 0.72));
+  trials.clearView(camera.position.x, camera.position.z, dt);
+  behind.roll += ((bike.lean || 0) * 0.16 - behind.roll) * (1 - Math.exp(-dt * 5)); camera.rotation.z += CALM ? 0 : behind.roll;
+  if (shake > 0.004 && !CALM) { camera.position.y += (Math.random() - 0.5) * shake; camera.position.z += (Math.random() - 0.5) * shake; }
+  camera.fov = ((tall ? 62 : 56) + f * 12) * Math.PI / 180;
+}
 function updateCamera(dt) {
+  if (BEHIND) { behindCamera(dt); return; }
   if (raceState === 'rollin') {
     // cinematic roll-in: the camera TRACKS the bike as it comes in from the far horizon, from a
     // pulled-back/high vista that tightens down to EXACTLY the chase rest pose by GO — so when
@@ -739,12 +772,13 @@ function updateCamera(dt) {
 scene.onBeforeRenderObservable.add(() => {
   // move the shadow window in whole steps so shadow edges don't crawl as it travels
   const sx = Math.round((renderX + 6) / 2) * 2, sy = Math.round(L.groundLine(renderX) / 2) * 2;
-  sun.position.set(sx - SUN_DIR.x * 80, sy - SUN_DIR.y * 80, -8 - SUN_DIR.z * 80);
+  sun.position.set(sx - SUN_DIR.x * 80 + (BEHIND ? 10 : 0), sy - SUN_DIR.y * 80, (BEHIND ? 0 : -8) - SUN_DIR.z * 80);
   const a = L.atmosphereAt(renderX), k = K2K ? nightFloor() : 1;
-  if (K2K) {
+  if (K2K || BEHIND) {
     const f = camera.getForwardRay(1).direction, yaw = Math.atan2(f.x, f.z), m = Math.hypot(f.x, f.z);
     sky.position.set(camera.position.x + f.x / m * 640, camera.position.y + 10, camera.position.z + f.z / m * 640); sky.rotation.y = yaw + Math.PI;
     if (engine.getRenderWidth() < engine.getRenderHeight() * 0.85) { a.fogStart *= 0.8; a.fogEnd = Math.min(a.fogEnd, K_APRON + 20); }
+    if (BEHIND) { a.fogStart = 45; a.fogEnd = 205; }
   } else { sky.position.set(camera.position.x, camera.position.y + 10, camera.position.z - 640); sky.rotation.y = 0; }
   scene.fogStart = a.fogStart; scene.fogEnd = a.fogEnd; scene.fogColor.copyFromFloats(a.haze[0] * k * 0.98, a.haze[1] * k, a.haze[2] * k * (K2K ? 1.02 : 1));
   if (stars) { stars.position.copyFrom(sky.position); stars.position.addInPlace(camera.position.subtract(sky.position).scale(0.02)); stars.rotation.y = sky.rotation.y; }
@@ -880,13 +914,13 @@ const FULL = { throttle: true, brake: false };     // finish outro: auto-ride of
 const PHYS_DT = 1 / 120;
 let acc = 0, prev = null;       // prev: the physics state before the latest step, for smooth drawing between steps
 let renderX = startX - APPROACH_D, renderY = 0;    // interpolated render position (mesh + camera track this)
-const shot = () => ({ x: bike.x, y: bike.y, p: bike.pitch, b: bike.bump, w: bike.wheelAngle });
+const shot = () => ({ x: bike.x, y: bike.y, p: bike.pitch, b: bike.bump, w: bike.wheelAngle, z: bike.z || 0, n: bike.lean || 0, u: bike.yaw || 0 });
 function frame(dt) {
   updateSlow(dt);
   const wdt = TRIALS ? dt * slow : dt;              // world time: slow motion slows the clock too
   if (TRIALS && bike.dead) {
     deadT += dt;
-    if (!K2K && raceState === 'racing' && deadT > WRECK_T) trialsRespawn();
+    if (!K2K && raceState === 'racing' && deadT > (BEHIND ? 0.75 : WRECK_T)) trialsRespawn();
   }
   if (K2K) updateK2K(dt, wdt); else updateMission(wdt);                                // advance countdown / race state / HUD first
   if (raceState === 'stage' && input.throttle) raceState = 'racing';   // hit or hold W → take off (works through GO)
@@ -906,7 +940,7 @@ function frame(dt) {
     // refresh rate, including slow motion where many frames contain no physics step at all
     while (acc >= PHYS_DT) {
       prev = shot();
-      if (TRIALS) { trials.step(PHYS_DT, drive, jumpRequested); jumpRequested = false; bike.wheelAngle -= ((bike.grounded ? bike.v : bike.vx) / WHEEL_RADIUS) * PHYS_DT; }
+      if (TRIALS) { trials.step(PHYS_DT, drive, BEHIND ? !racing : jumpRequested); jumpRequested = false; bike.wheelAngle -= ((bike.grounded ? bike.v : bike.vx) / WHEEL_RADIUS) * PHYS_DT; }
       else stepBike(PHYS_DT, drive);
       acc -= PHYS_DT;
     }
@@ -914,7 +948,7 @@ function frame(dt) {
     const mix = (k) => o[k] + (cur[k] - o[k]) * q;
     const rX = mix('x'), rY = mix('y');
     renderX = rX; renderY = rY;
-    syncModel(rX, rY, mix('p'), mix('b'), mix('w'));
+    syncModel(rX, rY, mix('p'), mix('b'), mix('w'), mix('z'), mix('n'), mix('u'));
   }
   L.update(wdt, renderX);
   if (TRIALS) {
@@ -925,7 +959,7 @@ function frame(dt) {
   updateAudio(bike.v, bike.grounded, raceState !== 'timeup' && !resultShown);
   const surf = surfaceAt(bike.x);
   const loose = surf.bump > 0.02 || surf.drag > 1 || surf.grip < 0.75 ? 1 : 0.25;
-  dust.emitter.copyFromFloats(bike.x - 0.45, bike.y + 0.12, 0);
+  dust.emitter.copyFromFloats(bike.x - 0.45, bike.y + 0.12, renderZ);
   dust.emitRate = (riding && bike.grounded && bike.v > 4 && !bike.inFord) ? Math.min(220, bike.v * 9 * loose) : 0;
   const wzs = waterAt(bike.x);
   if (riding && wzs && wzs.type === 'ford' && bike.grounded && bike.v > 2) {
@@ -1023,7 +1057,22 @@ if (K2K) {
   for (const t of ['pointerup', 'pointercancel']) window.addEventListener(t, (e) => { if (gas.delete(e.pointerId) && !gas.size) { input.throttle = false; pad.kGas?.classList.remove('down'); } });
   window.addEventListener('blur', () => { gas.clear(); input.throttle = input.brake = false; });
 }
-if (MOBILE && !K2K) {
+if (BEHIND && MOBILE) {
+  // each half of the screen steers its own way; the gas is automatic, both halves together brake
+  const st = document.createElement('style');
+  st.textContent = '.kpad{position:fixed;bottom:calc(env(safe-area-inset-bottom,0px) + 26px);width:92px;height:92px;border-radius:50%;border:2px solid currentColor;display:none;align-items:center;justify-content:center;font:700 34px monospace;z-index:6;pointer-events:none;color:#17181a;background:rgba(237,238,240,0.28)}body.riding .kpad{display:flex}.kpad.down{background:rgba(255,46,46,0.35)}';
+  document.head.appendChild(st);
+  const pads = ['left', 'right'].map((side) => { const d = document.createElement('div'); d.className = 'kpad'; d.style[side] = '22px'; d.textContent = side === 'left' ? '◀\uFE0E' : '▶\uFE0E'; document.body.appendChild(d); return d; });
+  const held = new Map(), sync = () => {
+    const l = [...held.values()].includes(0), r = [...held.values()].includes(1);
+    input.brake = l && r; input.left = l && !r; input.right = r && !l; input.throttle = !(l && r);
+    pads[0].classList.toggle('down', l); pads[1].classList.toggle('down', r);
+  };
+  input.throttle = true;
+  window.addEventListener('pointerdown', (e) => { if (e.target.closest?.('button,a')) return; e.preventDefault(); if (resultShown) { resetMission(); return; } held.set(e.pointerId, e.clientX > innerWidth / 2 ? 1 : 0); sync(); });
+  for (const t of ['pointerup', 'pointercancel']) window.addEventListener(t, (e) => { if (held.delete(e.pointerId)) sync(); });
+}
+if (MOBILE && !K2K && !BEHIND) {
   const style = document.createElement('style');
   style.textContent = `
     #touch { position:fixed; inset:0; z-index:7; pointer-events:none;
