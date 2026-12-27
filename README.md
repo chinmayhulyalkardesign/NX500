@@ -1,4 +1,4 @@
-# NX500 — Pass Attack
+# theNXplorer
 
 A browser-based 2.5D Trials / hill-climb time-attack game built around a Honda NX500, in a strict
 **Superhot** art style (pale monochrome world; red reserved only for the hero bike, hazards,
