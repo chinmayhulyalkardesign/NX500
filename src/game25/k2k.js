@@ -1,4 +1,4 @@
-// TAILBONE 3600: the length of India against the clock, on one life. The bike rolls along by
+// NUMB AND NUMBER: the length of India against the clock, on one life. The bike rolls along by
 // itself; hold the gas to make up time, hop what the road throws at you.
 // The road is generated from the date, so everybody rides the same one each day.
 import { mulberry32 } from './geo.js';
@@ -21,7 +21,7 @@ export const STAGES = [
 ].map((s) => ({ ...s, km1: CITIES.find((c) => c.name === s.to).km }));
 STAGES.forEach((s, i) => { s.km0 = i ? STAGES[i - 1].km1 : 0; s.from = i ? STAGES[i - 1].to : 'Srinagar'; });
 
-export const NAME = 'TAILBONE 3600';
+export const NAME = 'NUMB AND NUMBER';
 export const xPerKm = M_PER_KM;
 const ramp = (km, a, b, full = 2600) => a + (b - a) * Math.min(1, km / full);
 export const V_ROLL = 15, V_SLOW = 9, vMaxFor = (km) => ramp(km, 29, 34);      // m/s: hands off, braking, flat out
@@ -42,7 +42,7 @@ export const K_HOP = 4.5;
 // a tap this many seconds before a gap still counts: generous at first, strict by the south
 export const earlyFor = (km, v) => v * ramp(km, 0.5, 0.28);
 const FOUND = { himalaya: ['boulder', 'rubble', 'pothole', 'branch'], punjab: ['pothole', 'tyre', 'branch'], city: ['pothole', 'pothole', 'tyre'], chambal: ['boulder', 'pothole', 'rubble'], satpura: ['branch', 'pothole', 'boulder'], telangana: ['boulder', 'pothole', 'tyre'], tamil: ['pothole', 'branch', 'tyre'], cape: ['pothole', 'boulder', 'branch'] };
-const SIZE = { pothole: [1.2, 2.6, 0.1, 0.1], boulder: [0.6, 1.2, 0.4, 0.6], rubble: [1.6, 2.8, 0.42, 0.6], branch: [0.5, 0.9, 0.4, 0.55], tyre: [0.7, 1.2, 0.3, 0.42] };
+const SIZE = { pothole: [1.2, 2.6, 0.1, 0.1], boulder: [1.0, 1.5, 0.52, 0.64], rubble: [1.6, 2.8, 0.42, 0.6], branch: [0.5, 0.9, 0.4, 0.55], tyre: [0.7, 1.2, 0.3, 0.42] };
 const SURF = { himalaya: ['wet_tarmac', 'broken'], punjab: ['tarmac', 'gravel'], city: ['tarmac', 'tarmac'], chambal: ['broken', 'gravel'], satpura: ['wet_tarmac', 'gravel'], telangana: ['tarmac', 'broken'], tamil: ['tarmac', 'gravel'], cape: ['tarmac', 'sand'] };
 
 // x0, y0: where the previous stage ended
@@ -53,7 +53,7 @@ export function makeStage(i, seed, x0 = -180, y0 = 0) {
   const add = (s) => { segs.push({ surface: surf, ...s }); len += s.len || 0; y += (s.rise || 0) - (s.drop || 0); };
   add({ type: 'flat', len: i ? 34 : 70 });
   if (i) { segs.push({ type: 'biome', id: st.biome }); surf = SURF[st.biome][0]; }
-  while (len < total - 100) {
+  while (len < total - 74) {
     const km = st.km0 + len / M_PER_KM, hard = Math.min(1, km / 2600);
     if (rng() < 0.25) surf = SURF[st.biome][rng() < 0.6 ? 0 : 1];
     // open road: long at first, shrinking. Hills stay gentle enough to keep the wheels down flat out.
@@ -69,12 +69,15 @@ export function makeStage(i, seed, x0 = -180, y0 = 0) {
     const gap = () => add({ type: 'gap', len: Math.round(7 + rng() * 1.5), pit: 3.2 + rng() * 3 });
     if (sinceKick > 6 && rng() < 0.3) { add({ type: 'ramp', len: 10, rise: 1.3 }); add({ type: 'gap', len: 16, pit: 7 }); add({ type: 'flat', len: 46 }); sinceKick = 0; continue; }
     sinceKick++;
-    // clusters: at rolling speed there is time between them, flat out there is almost none, so you have to judge it
-    let n = 1; if (rng() < 0.28 + 0.4 * hard) n++; if (n === 2 && rng() < 0.3 * hard) n++;
-    while (n--) { if (rng() < 0.72) thing(); else gap(); add({ type: 'flat', len: n ? 18 + Math.round(rng() * 7) : 16 }); }
+    // pairs and triples: the room between two hazards is worked out from where a flat-out jump lands.
+    // Early on there is always time to land, look and tap again; by the south you have to ease off first.
+    const vm = vMaxFor(km), slack = 0.40 - 0.46 * Math.min(1, Math.max(0, (km - 400) / 900));
+    const room = (afterGap) => Math.max(afterGap ? 26 : 19, Math.round((afterGap ? 0.9 * vm - 2 : 0.54 * vm) + slack * vm + rng() * 5));
+    let n = 1; if (km > 330 && rng() < 0.28 + 0.4 * hard) n++; if (n === 2 && rng() < 0.3 * hard) n++;
+    while (n--) { const g = rng() >= 0.72; if (g) gap(); else thing(); const last = segs[segs.length - 1]; add({ type: 'flat', len: Math.max(12, room(g) - (g ? last.len : 0) - (n ? 0 : 12)) }); }
   }
   surf = SURF[st.biome][0];
-  add({ type: 'flat', len: Math.max(60, total - len) });
+  add({ type: 'flat', len: Math.max(30, total - len) });
   segs.push({ type: 'finish' });
   return { id: 'k2k', segments: segs, stage: i, x0, y0 };
 }

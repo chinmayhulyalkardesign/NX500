@@ -701,13 +701,14 @@ function updateCamera(dt) {
     return;
   }
   if (K2K) {
-    // from behind and to the side, so the road ahead is in view for as long as possible at speed
+    // the same side-on view as the other rides, easing back as you speed up so there is still
+    // about a second of road ahead of you flat out
     const f = Math.min(1, Math.max(0, (bike.v - 14) / 18)); K.camF += (f - K.camF) * (1 - Math.exp(-dt * 2.2)); const q = K.camF;
     camFocusY += (Math.max(renderY * 0.6 + profile(renderX) * 0.4, profile(renderX)) - camFocusY) * Math.min(1, dt * 7);
-    camera.position.copyFromFloats(renderX - 6.2 - q * 2.6, camFocusY + 3.5 + q * 0.5, 9.6 + q * 1.6); camPos.copyFrom(camera.position);
-    camera.setTarget(new Vector3(renderX + 6.5 + q * 3.2, camFocusY * 0.7 + profile(renderX + 14) * 0.3 + 1.25, 0));
+    camera.position.copyFromFloats(renderX - 0.5, camFocusY + 3.0 + q * 1.3, 12.5 + q * 4.7); camPos.copyFrom(camera.position);
+    camera.setTarget(new Vector3(renderX + 4.2 + q * 2.8, camFocusY * 0.7 + profile(renderX + 12) * 0.3 + 1.5, 0));
     if (shake > 0.004 && !CALM) { camera.position.x += (Math.random() - 0.5) * shake; camera.position.y += (Math.random() - 0.5) * shake; }
-    camera.fov = (50 + q * 7) * Math.PI / 180;
+    camera.fov = (48 + q * 3) * Math.PI / 180;
     return;
   }
   // chase. During staging the anchor is pinned at the start line until the bike reaches it,

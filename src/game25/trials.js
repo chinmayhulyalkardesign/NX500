@@ -5,6 +5,7 @@ const G = 12;
 export const TUNE = {
   HOP: 3.6,            // m/s added by Space
   EARLY: 26,           // m before a gap where a press counts: the rider crouches, then springs at the lip
+  BUFFER: 0.22,        // s before landing in which a tap is kept for the landing
   LATE: 0.2,           // s after leaving the lip where a press still counts
   HELP: 2,             // misses at one gap before the bike hops it by itself
   RUNUP: 40,           // m before a missed gap where the bike comes back
@@ -17,7 +18,7 @@ export function createTrials(L, bike, on) {
   const profile = (x) => L.profile(x), surfaceAt = (x) => L.surfaceAt(x), waterAt = (x) => L.waterAt(x);
   const mode = { hop: TUNE.HOP, early: TUNE.EARLY, help: TUNE.HELP, cruise: 0, rate: 1 };   // cruise > 0: the bike heads for this speed by itself
   const misses = new Map();
-  const fresh = () => ({ dead: false, airT: 0, airTotal: 0, landing: null, hopped: false, queued: false });
+  const fresh = () => ({ dead: false, airT: 0, airTotal: 0, landing: null, hopped: false, queued: false, again: 0 });
   Object.assign(bike, fresh());
 
   const back = (x) => (profile(x) - profile(x - 0.5)) / 0.5;
@@ -50,6 +51,7 @@ export function createTrials(L, bike, on) {
     const surf = surfaceAt(bike.x), wz = waterAt(bike.x);
     if (hitObstacle()) { crash('SHATTERED'); return; }
     if (bike.grounded) {
+      if (bike.again > 0) { jump = true; bike.again = 0; }
       const s = mid(bike.x), cosA = 1 / Math.sqrt(1 + s * s), sinA = s * cosA;
       let a = (input.throttle ? surf.accel : 0) * Math.max(0, 1 - bike.v / (surf.top * 0.8));
       if (input.brake) a -= 13 * Math.sign(bike.v || 1);
@@ -83,6 +85,8 @@ export function createTrials(L, bike, on) {
       return;
     }
     bike.airT += dt;
+    // a tap just before touchdown is remembered and used the moment the wheels are down
+    if (jump && bike.airT > TUNE.LATE) bike.again = TUNE.BUFFER; else bike.again = Math.max(0, bike.again - dt);
     if (jump && !bike.hopped && bike.airT < TUNE.LATE) { bike.vy += mode.hop; bike.hopped = true; on.launch(true); bike.landing = predict(); bike.airTotal = bike.airT + bike.landing.t; }
     bike.landing = predict();
     // the bike flies along its own arc, then settles onto the angle of the ground it will meet

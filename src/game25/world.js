@@ -476,6 +476,7 @@ function* levelSteps(scene, shadows, leg, made, { mobile = false, apron = APRON_
         // some low planting on the near verge gives parallax without ever covering the bike
         const near = (kind === 'grass' || kind === 'rocks' || kind === 'bush') && rng() < 0.28;
         const z = near ? 3.7 + rng() * 2 : lerp(Z[kind][0], Z[kind][1], kind === 'tree' || kind === 'pine' || kind === 'crop' || kind === 'tower' ? k : k * k);
+        if (clean && (kind === 'rocks' || kind === 'bush') && Math.abs(z) < 8.5) continue;      // nothing beside the road that could pass for a hazard on it
         if (inChannel(px, z, ['huts', 'temple', 'tower', 'gopuram', 'stack'].includes(kind) ? 6 : 0)) continue;
         if (kind !== 'grass' && !near && byFall(px, z)) continue;
         if (cities && kind !== 'grass' && z > -15 && cities.some((c) => Math.abs(px - c.x - 2) < 13)) continue;   // keep city names readable
@@ -496,7 +497,7 @@ function* levelSteps(scene, shadows, leg, made, { mobile = false, apron = APRON_
     if (Math.round(x - X0) % 24 === 0) yield;
     const B = BIOMES[idAt(x)], T = at(x).tint, g = propsAt(x), i = Math.round(x - X0);
     // black-and-white parapet stones: the signature of a Sahyadri ghat road
-    if (B.parapet && i % 2 === 0 && dryRoad(x) && i % 46 < 38) for (const z of [-3.15, 3.2]) g.box(x, profile(x) + 0.17, z, 1.15, 0.62, 0.3, grey((i / 2) % 2 ? 0.13 : 0.98, T), 0, 0.9);
+    if (B.parapet && i % 2 === 0 && dryRoad(x) && i % 46 < 38) for (const z of [-3.15, 3.2]) g.box(x, profile(x) + 0.17, z, 1.15, 0.62, 0.3, grey((i / 2) % 2 ? (clean ? 0.8 : 0.13) : 0.98, T), 0, 0.9);
     // white guard stones elsewhere
     if (!B.parapet && i % 12 === 0 && dryRoad(x)) for (const z of [-3.2, 3.25]) { g.box(x, profile(x) + 0.17, z, 0.17, 0.62, 0.17, grey(0.98, T)); g.box(x, profile(x) + 0.42, z, 0.18, 0.13, 0.18, grey(0.13, T)); }
     // kilometre stone
@@ -729,9 +730,9 @@ function* levelSteps(scene, shadows, leg, made, { mobile = false, apron = APRON_
       if (rng() < 0.5) splat(g, o.x + w * 0.05, z + 0.1, w * 0.27, rz * 0.5, 0.5, T, 0.04);          // rainwater
       stones(7, w * 1.7, rz * 3, 0.09);
     } else if (o.kind === 'boulder') {
-      const r = h * 0.72; g.blob(o.x, y + h * 0.44, (rng() - 0.5) * 0.3, Math.max(r, w * 0.5), h * 0.62, r * 1.15, grey(0.22, T), 0.2);
-      if (w > 0.85) g.blob(o.x + (rng() - 0.5) * w * 0.5, y + h * 0.3, 0.75 + rng() * 0.3, r * 0.6, h * 0.42, r * 0.6, grey(0.27, T), 0.25);
-      stones(9, w * 3, 4, 0.12);
+      const r = h * 0.72; g.blob(o.x, y + h * 0.44, 0, w * 0.55, h * 0.64, 0.72, grey(0.2, T), 0.16);
+      g.blob(o.x + (rng() - 0.5) * w * 0.4, y + h * 0.3, 0.95 + rng() * 0.2, r * 0.75, h * 0.45, r * 0.7, grey(0.25, T), 0.2); g.blob(o.x + (rng() - 0.5) * w * 0.4, y + h * 0.28, -1.0 - rng() * 0.3, r * 0.7, h * 0.42, r * 0.7, grey(0.24, T), 0.2);
+      stones(6, w * 1.6, 3.4, 0.07);
     } else if (o.kind === 'rubble') {        // a small slide, thick on the hill side and thinning across the road
       for (let i = 0; i < 17; i++) { const k = rng(), z = -2.9 + k * 4.4, r = h * (0.62 - 0.28 * k) * (0.7 + rng() * 0.5); g.blob(o.x + (rng() - 0.5) * w * (1 - 0.3 * k), y + r * 0.45, z, r * 1.2, r * 0.85, r, grey(0.2 + rng() * 0.14, T), 0.28); }
       stones(12, w * 1.8, 5, 0.1);

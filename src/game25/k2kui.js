@@ -1,4 +1,4 @@
-// Everything on screen for TAILBONE that isn't the world: distance, countdown, route line, city names
+// Everything on screen for NUMB AND NUMBER that isn't the world: distance, countdown, route line, city names
 // and the picture you are left with when it ends.
 import { CITIES, TOTAL_KM, NAME, clockAt, placeAt } from './k2k.js';
 
@@ -9,6 +9,7 @@ export function createK2KUI({ onAgain, onMenu }) {
   const css = document.createElement('style');
   css.textContent = `
     #k2k { position:fixed; inset:0; z-index:6; pointer-events:none; font-family:monospace; color:${INK}; transition:color 1.2s; padding:max(14px,env(safe-area-inset-top,0px)) 20px 0; }
+    #k2k, #k2kPass { text-shadow:0 0 5px rgba(240,241,243,0.95), 0 0 2px rgba(240,241,243,0.9); } #k2k.night, #k2kPass.night { text-shadow:0 0 5px rgba(12,13,15,0.95); }
     #k2k.night { color:${PAPER}; }
     #k2k .row { display:flex; justify-content:space-between; align-items:flex-start; gap:16px; }
     #k2k .km { font-size:clamp(30px,6.5vmin,46px); font-weight:700; line-height:1; letter-spacing:-0.01em; font-variant-numeric:tabular-nums; }

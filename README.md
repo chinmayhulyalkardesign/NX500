@@ -8,7 +8,7 @@ all against a countdown clock.
 
 Built with **Babylon.js** + **Vite**.
 
-**The main mode is TAILBONE 3600: Srinagar to Kanyakumari, 3,613 km, one life, against the clock.** The bike rolls
+**The main mode is NUMB AND NUMBER: Srinagar to Kanyakumari, 3,613 km, one life, against the clock.** The bike rolls
 along by itself; hold **W** to make up time, **S** to slow down, **Space** to jump potholes, boulders, branches, shredded
 tyres, landslide rubble and washouts. Every city resets the countdown. The road is generated from the date, so everyone
 rides the same one each day. Stages are built ahead of the bike in small slices, so the road never stops. Distances are
