@@ -743,7 +743,7 @@ scene.onBeforeRenderObservable.add(() => {
 
 // ---------- K2K: one day, one life, the length of India ----------
 const K = K2K ? { on: false, stage: 0, km: 0, best: 0, tries: 0, taught: 0, d: 1, still: null, left: 0, next: CITIES[1], late: 0, build: null, home: L, camF: 0 } : null;
-let stars = null, headlight = null, beam = null;
+let stars = null, headlight = null, beam = null, lens = null;
 const nightFloor = () => 0.24 + 0.76 * K.d;
 const kui = K2K ? createK2KUI({ onAgain: () => startK2K(), onMenu: () => goToLegSelect() }) : null;
 const store = { get: (k) => { try { return parseFloat(localStorage.getItem(k)) || 0; } catch { return 0; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* private browsing: just don't remember */ } } };
@@ -753,11 +753,17 @@ if (K2K) {
   headlight = new SpotLight('headlight', new Vector3(0, 0, 0), new Vector3(1, -0.16, 0), 1.7, 22, scene);
   headlight.diffuse = new Color3(1, 0.98, 0.94); headlight.specular = Color3.Black(); headlight.range = 75; headlight.intensity = 0;
   // the visible cone of light
-  const t = new DynamicTexture('beamTex', { width: 128, height: 64 }, scene, false), c = t.getContext(), img = c.createImageData(128, 64);
-  for (let y = 0; y < 64; y++) for (let x = 0; x < 128; x++) { const u = x / 127, half = 0.06 + 0.44 * u, v = Math.abs(y / 63 - 0.5) / half, a = Math.max(0, 1 - v * v) * Math.pow(1 - u, 1.6); img.data.set([255, 255, 255, a * 120], (y * 128 + x) * 4); }
+  const t = new DynamicTexture('beamTex', { width: 256, height: 256 }, scene, false), c = t.getContext(), img = c.createImageData(256, 256);
+  for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) { const u = x / 255, half = 0.016 + 0.47 * u, v = Math.abs(y / 255 - 0.5) / half, a = Math.max(0, 1 - v * v) * Math.pow(1 - u, 1.6); img.data.set([255, 255, 255, a * 125], (y * 256 + x) * 4); }
   c.putImageData(img, 0, 0); t.update(); t.hasAlpha = true;
   const m = new StandardMaterial('beam', scene); m.diffuseTexture = t; m.useAlphaFromDiffuseTexture = true; m.disableLighting = true; m.emissiveColor = Color3.White(); m.backFaceCulling = false; m.disableDepthWrite = true; m.fogEnabled = false;
-  beam = MeshBuilder.CreatePlane('beam', { width: 11, height: 4.4, sideOrientation: 2 }, scene); beam.material = m; beam.isPickable = false; beam.setPivotPoint(new Vector3(-5.5, 0, 0)); beam.setEnabled(false);
+  beam = MeshBuilder.CreatePlane('beam', { width: 11, height: 4.4, sideOrientation: 2 }, scene); beam.material = m; beam.isPickable = false; beam.setEnabled(false);
+  // fixed to the bike: the light leaves from the lamp in the nose of the fairing, however the bike is tilted
+  const LAMP = [0.6, 0.93], DIP = -0.07;
+  beam.parent = model; beam.rotation.z = DIP; beam.position.set(LAMP[0] + 5.5 * Math.cos(DIP), LAMP[1] + 5.5 * Math.sin(DIP), 0);
+  lens = MeshBuilder.CreateSphere('lens', { diameterX: 0.16, diameterY: 0.12, diameterZ: 0.24, segments: 6 }, scene);
+  lens.material = new StandardMaterial('lens', scene); lens.material.disableLighting = true; lens.material.emissiveColor = Color3.White(); lens.material.fogEnabled = false;
+  lens.parent = model; lens.position.set(LAMP[0] + 0.02, LAMP[1], 0); lens.isPickable = false; lens.setEnabled(false);
   const st = new DynamicTexture('starTex', { width: 2048, height: 1024 }, scene, true), sc = st.getContext(); sc.clearRect(0, 0, 2048, 1024);
   for (let i = 0; i < 520; i++) { sc.fillStyle = `rgba(255,255,255,${0.25 + Math.random() * 0.75})`; const r = Math.random() < 0.08 ? 1.7 : 0.8; sc.beginPath(); sc.ellipse(Math.random() * 2048, Math.random() * 500, r * 0.55, r, 0, 0, 7); sc.fill(); }
   st.update(); st.hasAlpha = true;
@@ -771,7 +777,7 @@ function lightK2K() {
   { const k = 0.945 * (0.13 + 0.87 * d); scene.clearColor.set(k, k, k, 1); }
   for (const l of [prevL, L, nextL]) l?.setDaylight(d);
   bikeMats.body.emissiveColor = BIKE_RED.scale(0.34 * n); bikeMats.rider.emissiveColor.set(0.07 * n, 0.07 * n, 0.08 * n);
-  headlight.intensity = 6 * Math.max(0, n - 0.25); beam.setEnabled(n > 0.35 && !bike.dead); beam.material.alpha = Math.min(1, (n - 0.35) * 1.6);
+  headlight.intensity = 6 * Math.max(0, n - 0.25); beam.setEnabled(n > 0.35 && !bike.dead); lens.setEnabled(n > 0.35 && !bike.dead); beam.material.alpha = Math.min(1, (n - 0.35) * 1.6);
   stars.setEnabled(n > 0.5); stars.material.alpha = Math.max(0, (n - 0.5) * 2);
   dust.color1.set(0.72 * (0.3 + 0.7 * d), 0.74 * (0.3 + 0.7 * d), 0.77 * (0.3 + 0.7 * d), 0.75);
 }
@@ -937,9 +943,6 @@ function frame(dt) {
   } else {
     throttlePrompt.style.opacity = '0';
     throttlePrompt.style.animation = 'none';
-  }
-  if (K2K && beam.isEnabled()) {
-    const a = bike.pitch; beam.position.set(renderX + Math.cos(a) * 0.86 - Math.sin(a) * 0.98 + 5.5, renderY + Math.sin(a) * 0.86 + Math.cos(a) * 0.98, 0); beam.rotation.z = a - 0.07;
   }
   if (K2K) { headlight.position.set(renderX + 0.9, renderY + 2.6, 0); headlight.direction.set(Math.cos(bike.pitch), Math.sin(bike.pitch) - 0.2, -0.05); }
   updateCamera(dt);
