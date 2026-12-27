@@ -266,7 +266,7 @@ const trials = TRIALS ? createTrials(live, bike, {
   launch(hopped) { if (hopped) sfx.hop(); },
   land(impact, air) {
     susp.v -= Math.min(3.4, impact * 0.42); rig.impact(Math.min(1.2, impact / 7));
-    if (air > 0.32) { sfx.land(impact); shake = Math.min(0.2, impact * 0.018); dust.manualEmitCount = Math.round(18 + impact * 7); }
+    if (air > 0.32) { sfx.land(impact); dust.manualEmitCount = Math.round(18 + impact * 7); }
   },
   crash(reason) {
     crashes++; deadT = 0; shake = 0.35;
@@ -651,6 +651,11 @@ const chasePose = (s01) => ({ dist: 11 + s01 * 3, height: 2.7 + s01 * 0.5, look:
 const AIM_Y = 1.55;
 const camPos = new Vector3(startX - 0.5, 3, 10);
 let camRoll = 0, camFocusY = profile(startX);
+// a critically damped follow: starts and stops gently, so the camera never changes speed abruptly
+const glide = (o, target, time, dt) => { const w = 2 / time, x = w * dt, e = 1 / (1 + x + 0.48 * x * x + 0.235 * x * x * x), d = o.y - target, t = (o.v + w * d) * dt; o.v = (o.v - w * t) * e; o.y = target + (d + t) * e; return o.y; };
+// height of the road as if it had no holes: what the camera follows, so a gap never drags it down
+let chaseF = 0; const chaseY = { y: 0, v: 0 }, chaseR = { y: 0, v: 0 };
+const roadLine = (x) => on(x).groundLine(x);
 function updateCamera(dt) {
   if (raceState === 'rollin') {
     // cinematic roll-in: the camera TRACKS the bike as it comes in from the far horizon, from a
@@ -689,8 +694,8 @@ function updateCamera(dt) {
   }
   if (K2K && engine.getRenderWidth() < engine.getRenderHeight() * 0.85) {
     // upright phone: sit behind the bike and look down the road, so there is time to see what's coming
-    camFocusY += (Math.max(renderY * 0.5 + profile(renderX) * 0.5, profile(renderX)) - camFocusY) * Math.min(1, dt * 6);
-    const ahead = profile(renderX + 14);
+    camFocusY = glide(K.camY, roadLine(renderX) + Math.max(0, renderY - roadLine(renderX)) * 0.35, 0.3, dt);
+    const ahead = glide(K.camA, roadLine(renderX + 14), 0.35, dt);
     camPos.copyFromFloats(renderX - 12.5, camFocusY + 5.0, 6.2);
     camera.position.copyFrom(camPos);
     camera.setTarget(new Vector3(renderX + 9, camFocusY * 0.6 + ahead * 0.4 + 0.6, 0.1));
@@ -702,9 +707,10 @@ function updateCamera(dt) {
     // the same side-on view as the other rides, easing back as you speed up so there is still
     // about a second of road ahead of you flat out
     const f = Math.min(1, Math.max(0, (bike.v - 14) / 18)); K.camF += (f - K.camF) * (1 - Math.exp(-dt * 2.2)); const q = K.camF;
-    camFocusY += (Math.max(renderY * 0.6 + profile(renderX) * 0.4, profile(renderX)) - camFocusY) * Math.min(1, dt * 7);
+    camFocusY = glide(K.camY, roadLine(renderX) + Math.max(0, renderY - roadLine(renderX)) * 0.45, 0.28, dt);
+    const ahead = glide(K.camA, roadLine(renderX + 12), 0.35, dt);
     camera.position.copyFromFloats(renderX - 0.5, camFocusY + 3.0 + q * 1.3, 12.5 + q * 4.7); camPos.copyFrom(camera.position);
-    camera.setTarget(new Vector3(renderX + 4.2 + q * 2.8, camFocusY * 0.7 + profile(renderX + 12) * 0.3 + 1.5, 0));
+    camera.setTarget(new Vector3(renderX + 4.2 + q * 2.8, camFocusY * 0.7 + ahead * 0.3 + 1.5, 0));
     if (shake > 0.004 && !CALM) { camera.position.x += (Math.random() - 0.5) * shake; camera.position.y += (Math.random() - 0.5) * shake; }
     camera.fov = (48 + q * 3) * Math.PI / 180;
     return;
@@ -713,15 +719,18 @@ function updateCamera(dt) {
   // so the bike creeps IN from the left edge and the handoff to the moving chase is seamless
   // (anchor === renderX the instant it crosses, so nothing jumps when W is pressed).
   const anchorX = raceState === 'stage' ? Math.max(startX, renderX) : renderX;
-  const s01 = Math.min(1, bike.v / 32);
+  // framing follows speed gently: landing changes the speed in an instant, the view must not
+  if (raceState === 'stage') chaseF = CREEP / 32;
+  const s01 = chaseF += (Math.min(1, bike.v / 32) - chaseF) * (1 - Math.exp(-dt * 4));
   const { dist, height, look: lookAhead, fov } = chasePose(s01);
   const focusTarget = Math.max(renderY, profile(anchorX));
-  camFocusY += (focusTarget - camFocusY) * Math.min(1, dt * 6);
+  if (chaseY.y !== camFocusY) { chaseY.y = camFocusY; chaseY.v = 0; }      // a respawn or the roll-in placed the camera
+  camFocusY = glide(chaseY, focusTarget, 0.34, dt);
   camPos.copyFrom(Vector3.Lerp(camPos, new Vector3(anchorX - 0.5, camFocusY + height, dist), 1 - Math.exp(-dt * 6)));
   camera.position.copyFrom(camPos);
   camera.setTarget(new Vector3(anchorX + lookAhead, camFocusY + AIM_Y, 0));
   const airRoll = bike.grounded ? 0 : Math.max(-0.13, Math.min(0.13, -bike.vy * 0.008));
-  camRoll += ((-bike.pitch * 0.16 + airRoll) - camRoll) * (1 - Math.exp(-dt * 3.5));
+  chaseR.y = camRoll; camRoll = glide(chaseR, -bike.pitch * 0.16 + airRoll, 0.5, dt);
   camera.rotation.z = camRoll;
   if (shake > 0.004 && !CALM) { camera.position.x += (Math.random() - 0.5) * shake; camera.position.y += (Math.random() - 0.5) * shake; }
   camera.fov = fov * Math.PI / 180;
@@ -742,7 +751,7 @@ scene.onBeforeRenderObservable.add(() => {
 });
 
 // ---------- K2K: one day, one life, the length of India ----------
-const K = K2K ? { on: false, stage: 0, km: 0, best: 0, tries: 0, taught: 0, d: 1, still: null, left: 0, next: CITIES[1], late: 0, build: null, home: L, camF: 0 } : null;
+const K = K2K ? { on: false, stage: 0, km: 0, best: 0, tries: 0, taught: 0, d: 1, still: null, left: 0, next: CITIES[1], late: 0, build: null, home: L, camF: 0, camY: { y: 0, v: 0 }, camA: { y: 0, v: 0 } } : null;
 let stars = null, headlight = null, beam = null, lens = null;
 const nightFloor = () => 0.24 + 0.76 * K.d;
 const kui = K2K ? createK2KUI({ onAgain: () => startK2K(), onMenu: () => goToLegSelect() }) : null;
@@ -813,6 +822,7 @@ function placeK2K(v) {
   bike.x = startX + 1.5; bike.y = profile(bike.x); bike.pitch = 0; bike.v = v;
   prev = null; acc = 0; slow = 1; jumpRequested = false; renderX = bike.x; renderY = bike.y; camFocusY = bike.y; camRoll = 0;
   camPos.copyFromFloats(bike.x - 0.5, bike.y + 3, 12.5);
+  Object.assign(K.camY, { y: bike.y, v: 0 }); Object.assign(K.camA, { y: bike.y, v: 0 });
 }
 function startK2K() {
   goHome();

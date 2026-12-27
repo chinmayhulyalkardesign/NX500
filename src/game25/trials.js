@@ -72,10 +72,10 @@ export function createTrials(L, bike, on) {
         if (d > 2 && d < mode.early && !blockedBefore(bike.x, g.x0)) { bike.queued = true; jump = false; }
       }
       if (bike.queued) { const g = nextGap(bike.x); if (!g || g.x0 - bike.x <= 2) jump = true; }
-      if (jump) { launch(vx, Math.max(0, vy) + mode.hop, true); bike.y += 0.04; return; }
+      if (jump) { launch(vx, Math.max(0, vy) + mode.hop, true); bike.x += vx * dt; bike.y += 0.02 + bike.vy * dt; return; }   // keep moving in the frame of the jump
       // leave the ground when the ground genuinely falls away, not for every ripple
       const sep = (T) => bike.y + vy * T - G * T * T / 2 - profile(bike.x + vx * T);
-      if (bike.v > 1 && sep(0.22) > 0.3 && [0.012, 0.03, 0.06, 0.1].every((T) => sep(T) > 0.002)) { launch(vx, vy, false); return; }
+      if (bike.v > 1 && sep(0.22) > 0.3 && [0.012, 0.03, 0.06, 0.1].every((T) => sep(T) > 0.002)) { launch(vx, vy, false); bike.x += vx * dt; bike.y += vy * dt; return; }
 
       bike.x += bike.v * cosA * dt; bike.y = profile(bike.x);
       bike.pitch += (Math.atan(s) - bike.pitch) * Math.min(1, dt * 12);
