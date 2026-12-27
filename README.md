@@ -8,10 +8,12 @@ all against a countdown clock.
 
 Built with **Babylon.js** + **Vite**.
 
-**The main mode is K2K: Kashmir to Kanyakumari, 3,613 km, one day, one life.** The gas is automatic and one tap
-(or Space) hops. You leave Srinagar at 06:00, night falls around Nagpur, and Kanyakumari is at sunrise. The road is
-generated from the date, so everyone rides the same one each day. Distances are approximate. See `k2k.js` (route,
-road generator, clock) and `k2kui.js` (HUD, city cards, end picture). It plays upright or sideways on a phone.
+**The main mode is TAILBONE 3600: Srinagar to Kanyakumari, 3,613 km, one life, against the clock.** The bike rolls
+along by itself; hold **W** to make up time, **S** to slow down, **Space** to jump potholes, boulders, branches, shredded
+tyres, landslide rubble and washouts. Every city resets the countdown. The road is generated from the date, so everyone
+rides the same one each day. Stages are built ahead of the bike in small slices, so the road never stops. Distances are
+approximate. See `k2k.js` (route, road generator, clock, all the difficulty numbers) and `k2kui.js` (HUD, end picture).
+On a phone it plays upright or sideways: right thumb gas, left thumb jump.
 
 ## Run it
 

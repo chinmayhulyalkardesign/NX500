@@ -260,11 +260,11 @@ const DX = 0.5;
 function smooth(t) { return t * t * (3 - 2 * t); }
 
 export function computeLevel(leg) {
-  const startX = -180;
+  const startX = leg.x0 ?? -180;       // a stage of a longer road starts where the last one ended
   const heights = [], surfAt = [];
   const waterZones = [], checkpoints = [], obstacles = [], marks = { palms: [], boats: [], bridges: [] };
   const biomes = [];
-  let x = startX, baseY = 0, finishX = null;
+  let x = startX, baseY = leg.y0 ?? 0, finishX = null;
   const emit = (y, surf) => { heights.push(y); surfAt.push(surf); x += DX; };
 
   for (const s of leg.segments) {

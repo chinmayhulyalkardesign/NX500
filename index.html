@@ -75,10 +75,12 @@
       @media (orientation: portrait) and (pointer: coarse) { body.riding:not(.k2k) #rotate { display: flex; } }
       body:not(.riding) .hud, body.k2k .hud { visibility: hidden; }
       #k2kBtn { margin-top: 34px; font-family: monospace; padding: 18px 30px; background: #ff2e2e; border: 0; color: #0a0a0a; cursor: pointer; max-width: calc(100vw - 40px); }
-      #k2kBtn strong { display: block; font-size: clamp(17px, 4.6vw, 24px); letter-spacing: 0.03em; }
+      #k2kBtn strong { display: block; font-size: clamp(24px, 7vw, 34px); letter-spacing: 0.03em; }
       #k2kBtn span { display: block; font-size: 14px; margin-top: 6px; }
       #k2kBtn:hover { background: #ff5252; } #k2kBtn:disabled { opacity: 0.45; cursor: default; }
       #k2kBtn:focus-visible { outline: 2px solid #f2f2f2; outline-offset: 3px; }
+      #howto { margin-top: 14px; font-size: 14px; color: #c4c6ca; } #howto .thumbs { display: none; }
+      @media (pointer: coarse) { #howto .keys { display: none; } #howto .thumbs { display: inline; } }
       #credits { margin-top: 26px; font-size: 10px; letter-spacing: 0.06em; color: #85878b; }
       #credits a { color: inherit; }
       /* short screens (phones in landscape): tighten the menu so nothing is cut off */
@@ -99,7 +101,8 @@
     <canvas id="c"></canvas>
     <div id="startScreen">
       <div class="title">NX500<br><span>— THE GAME —</span></div>
-      <button id="k2kBtn" disabled><strong>KASHMIR TO KANYAKUMARI</strong><span>3,613 km. One day. One life.</span></button>
+      <button id="k2kBtn" disabled><strong>TAILBONE 3600</strong><span>Srinagar to Kanyakumari, one life, against the clock</span></button>
+      <div id="howto"><span class="keys">W gas, S brake, Space jump</span><span class="thumbs">Right thumb gas, left thumb jump</span></div>
       <div id="modeDivider"><span class="line"></span><span class="label">or just enjoy the ride</span><span class="line"></span></div>
       <div id="legPicker">
         <a class="legBtn" data-leg="pune" href="?leg=pune">Pune plateau</a>

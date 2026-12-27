@@ -1,6 +1,6 @@
-// Everything on screen for K2K that isn't the world: distance, clock, route line, city cards
+// Everything on screen for TAILBONE that isn't the world: distance, countdown, route line, city names
 // and the picture you are left with when it ends.
-import { CITIES, TOTAL_KM, clockAt, placeAt } from './k2k.js';
+import { CITIES, TOTAL_KM, NAME, clockAt, placeAt } from './k2k.js';
 
 const nf = (n) => Math.round(n).toLocaleString('en-IN');
 const INK = '#17181a', PAPER = '#f2f2f2', RED = '#ff2e2e';
@@ -19,10 +19,9 @@ export function createK2KUI({ onAgain, onMenu }) {
     #k2k .line i { position:absolute; top:-3px; width:2px; height:8px; margin-left:-1px; background:currentColor; }
     #k2k .line b { position:absolute; top:-5px; width:12px; height:12px; margin-left:-6px; background:${RED}; transform:rotate(45deg); }
     #k2k .line u { position:absolute; top:-7px; width:2px; height:16px; margin-left:-1px; background:${RED}; }
-    #k2kCity { position:fixed; inset:0; z-index:12; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; background:#f3f3f2; color:${INK}; font-family:monospace; opacity:0; pointer-events:none; transition:opacity 0.22s; padding:0 24px; }
-    #k2kCity.night { background:#0c0d0f; color:${PAPER}; } #k2kCity.on { opacity:1; }
-    #k2kCity h2 { margin:0; font-size:clamp(38px,11vmin,92px); letter-spacing:0.02em; line-height:1; text-transform:uppercase; }
-    #k2kCity p { margin:14px 0 0; font-size:16px; } #k2kCity p + p { margin-top:6px; }
+    #k2k .clock { font-size:clamp(30px,6.5vmin,46px); line-height:1; } #k2k .clock.low { color:${RED}; }
+    #k2kPass { position:fixed; left:20px; top:112px; z-index:6; pointer-events:none; font-family:monospace; font-size:16px; line-height:1.5; font-weight:700; color:${INK}; opacity:0; transform:translateX(-14px); transition:opacity 0.25s, transform 0.25s; }
+    #k2kPass.night { color:${PAPER}; } #k2kPass.on { opacity:1; transform:none; } #k2kPass span { font-weight:400; }
     #k2kEnd { position:fixed; inset:0; z-index:14; display:none; align-items:center; justify-content:center; gap:28px; background:#0a0a0b; color:${PAPER}; font-family:monospace; padding:18px; overflow:auto; }
     #k2kEnd.on { display:flex; } #k2kEnd img { height:min(82vh,620px); max-width:46vw; object-fit:contain; display:block; }
     #k2kEnd .side { max-width:320px; } #k2kEnd .side p { font-size:15px; line-height:1.55; margin:0 0 18px; }
@@ -33,12 +32,12 @@ export function createK2KUI({ onAgain, onMenu }) {
     @media (max-height:460px) { #k2kEnd button { min-height:42px; margin-top:7px; } }`;
   document.head.appendChild(css);
   const el = (id, html) => { const d = document.createElement('div'); d.id = id; d.innerHTML = html; document.body.appendChild(d); return d; };
-  const hud = el('k2k', `<div class="row"><div><div class="km"><span id="kKm">0</span><small>km</small></div><div class="sub" id="kNear"></div></div><div class="r"><div class="clock" id="kClock">06:00</div><div class="sub" id="kBest"></div></div></div>
+  const hud = el('k2k', `<div class="row"><div><div class="km"><span id="kKm">0</span><small>km</small></div><div class="sub" id="kBest"></div></div><div class="r"><div class="clock" id="kClock">0</div><div class="sub" id="kNext"></div></div></div>
     <div class="line">${CITIES.filter((c) => ['Jammu', 'Delhi', 'Nagpur', 'Hyderabad', 'Bengaluru', 'Madurai'].includes(c.name)).map((c) => `<i style="left:${c.km / TOTAL_KM * 100}%"></i>`).join('')}<u id="kMark" style="display:none"></u><b id="kDot" style="left:0"></b></div>`);
-  const city = el('k2kCity', '<h2></h2><p></p><p></p>'), end = el('k2kEnd', `<img alt=""><div class="side"><p></p><button class="go">RIDE AGAIN</button><button class="copy">COPY SCORE</button><button class="menu">MENU</button><div class="hint"></div></div>`);
+  const pass = el('k2kPass', ''), end = el('k2kEnd', `<img alt=""><div class="side"><p></p><button class="go">RIDE AGAIN</button><button class="copy">COPY SCORE</button><button class="menu">MENU</button><div class="hint"></div></div>`);
   hud.style.display = 'none';
   const $ = (id) => document.getElementById(id);
-  let last = -1, shareText = '';
+  let last = -1, lastT = '', passT = 0, shareText = '';
   end.querySelector('.go').addEventListener('click', () => { end.classList.remove('on'); onAgain(); });
   end.querySelector('.menu').addEventListener('click', onMenu);
   end.querySelector('.copy').addEventListener('click', async (e) => {
@@ -47,7 +46,7 @@ export function createK2KUI({ onAgain, onMenu }) {
   });
 
   // the picture: the frame in which the bike burst, with how far it got
-  function poster(still, km, won) {
+  function poster(still, km, won, late) {
     const c = document.createElement('canvas'); c.width = 1080; c.height = 1350;
     const x = c.getContext('2d'), s = Math.max(1080 / still.width, 1350 / still.height), w = still.width * s, h = still.height * s;
     // keep the wreck in frame: the bike rides left of centre in landscape
@@ -56,28 +55,33 @@ export function createK2KUI({ onAgain, onMenu }) {
     const g = x.createLinearGradient(0, 760, 0, 1350); g.addColorStop(0, 'rgba(10,10,11,0)'); g.addColorStop(0.55, 'rgba(10,10,11,0.88)'); g.addColorStop(1, 'rgba(10,10,11,1)');
     x.fillStyle = g; x.fillRect(0, 700, 1080, 650);
     x.fillStyle = PAPER; x.textBaseline = 'alphabetic';
+    { const t0 = x.createLinearGradient(0, 0, 0, 190); t0.addColorStop(0, 'rgba(10,10,11,0.75)'); t0.addColorStop(1, 'rgba(10,10,11,0)'); x.fillStyle = t0; x.fillRect(0, 0, 1080, 190); x.fillStyle = PAPER; x.font = '700 54px monospace'; x.fillText(NAME, 60, 96); }
     x.font = '700 190px monospace'; const t = nf(km); x.fillText(t, 60, 1110); const tw = x.measureText(t).width; x.font = '700 60px monospace'; x.fillText('km', 60 + tw + 24, 1110);
-    x.font = '40px monospace'; x.fillText(won ? 'Kashmir to Kanyakumari. Sunrise.' : `Shattered near ${placeAt(km).name}, ${clockAt(km)}`, 62, 1180);
+    x.font = '40px monospace'; x.fillText(won ? 'Kashmir to Kanyakumari. Sunrise.' : `${late ? 'Out of time' : 'Shattered'} near ${placeAt(km).name}, ${clockAt(km)}`, 62, 1180);
     x.fillStyle = PAPER; x.fillRect(62, 1236, 956, 4); x.fillStyle = RED; x.save(); x.translate(62 + 956 * Math.min(1, km / TOTAL_KM), 1238); x.rotate(Math.PI / 4); x.fillRect(-14, -14, 28, 28); x.restore();
     x.fillStyle = PAPER; x.font = '28px monospace'; x.fillText('Srinagar', 62, 1296); x.textAlign = 'right'; x.fillText('Kanyakumari', 1018, 1296);
     return c.toDataURL('image/jpeg', 0.88);
   }
   return {
-    show(on) { hud.style.display = on ? '' : 'none'; if (!on) return; end.classList.remove('on'); last = -1; },
-    update(km, best, night) {
-      hud.classList.toggle('night', night); city.classList.toggle('night', night);
+    show(on) { hud.style.display = on ? '' : 'none'; pass.classList.remove('on'); if (!on) return; end.classList.remove('on'); last = -1; },
+    update(km, best, night, left, next) {
+      hud.classList.toggle('night', night); pass.classList.toggle('night', night);
+      const t = left < 10 ? left.toFixed(1) : String(Math.ceil(left));
+      if (t !== lastT) { lastT = t; $('kClock').textContent = `${t}s`; $('kClock').classList.toggle('low', left < 4); $('kNext').textContent = `to ${next.name}`; }
       const k = Math.floor(km); if (k === last) return; last = k;
-      $('kKm').textContent = nf(k); $('kNear').textContent = `near ${placeAt(km).name}`; $('kClock').textContent = clockAt(km);
-      $('kDot').style.left = `${Math.min(100, km / TOTAL_KM * 100)}%`;
+      $('kKm').textContent = nf(k); $('kDot').style.left = `${Math.min(100, km / TOTAL_KM * 100)}%`;
       $('kBest').textContent = best ? `best ${nf(best)} km` : `${nf(TOTAL_KM - k)} km to go`;
       $('kMark').style.display = best ? '' : 'none'; if (best) $('kMark').style.left = `${best / TOTAL_KM * 100}%`;
     },
-    card(title, a, b) { const [h, p, q] = city.children; h.textContent = title; p.textContent = a; q.textContent = b; city.classList.add('on'); },
-    hideCard() { city.classList.remove('on'); },
-    end(still, { km, best, isBest, won, tries }) {
+    // riding on while a small line says what just went by
+    passed(name, km, spare) {
+      pass.innerHTML = `${name}<br><span>${nf(km)} km, ${spare.toFixed(1)}s to spare</span>`; pass.classList.add('on');
+      clearTimeout(passT); passT = setTimeout(() => pass.classList.remove('on'), 2200);
+    },
+    end(still, { km, best, isBest, won, late, tries }) {
       const place = placeAt(km).name, date = new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
-      shareText = won ? `Kashmir to Kanyakumari on one life. ${nf(TOTAL_KM)} km, sunrise at the cape. NX500 K2K, ${date}` : `I rode ${nf(km)} km from Srinagar and shattered near ${place}. ${nf(TOTAL_KM - km)} km short of Kanyakumari. NX500 K2K, ${date}`;
-      end.querySelector('img').src = poster(still, km, won); end.querySelector('img').alt = shareText;
+      shareText = won ? `${NAME}: Srinagar to Kanyakumari on one life, ${nf(TOTAL_KM)} km. ${date}` : `${NAME}: I rode ${nf(km)} km from Srinagar and ${late ? 'ran out of time' : 'shattered'} near ${place}. ${nf(TOTAL_KM - km)} km short of Kanyakumari. ${date}`;
+      end.querySelector('img').src = poster(still, km, won, late); end.querySelector('img').alt = shareText;
       end.querySelector('p').textContent = won ? 'You ran out of India.' : isBest ? `Your furthest yet. ${nf(TOTAL_KM - km)} km short of Kanyakumari.` : `${nf(best - km)} km short of your best, ${nf(best)} km.`;
       end.querySelector('.copy').textContent = 'COPY SCORE';
       end.querySelector('.hint').textContent = `Ride ${tries} today. Everyone gets the same road until midnight. Press and hold the picture to save it.`;

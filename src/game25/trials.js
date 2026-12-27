@@ -15,7 +15,7 @@ export const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 export function createTrials(L, bike, on) {
   // read through L every time: the endless mode swaps the level underneath
   const profile = (x) => L.profile(x), surfaceAt = (x) => L.surfaceAt(x), waterAt = (x) => L.waterAt(x);
-  const mode = { hop: TUNE.HOP, early: TUNE.EARLY, help: TUNE.HELP, cruise: 0 };   // cruise > 0: the bike holds this speed by itself
+  const mode = { hop: TUNE.HOP, early: TUNE.EARLY, help: TUNE.HELP, cruise: 0, rate: 1 };   // cruise > 0: the bike heads for this speed by itself
   const misses = new Map();
   const fresh = () => ({ dead: false, airT: 0, airTotal: 0, landing: null, hopped: false, queued: false });
   Object.assign(bike, fresh());
@@ -25,7 +25,7 @@ export function createTrials(L, bike, on) {
   const mid = (x) => (profile(x + 0.35) - profile(x - 0.35)) / 0.7;
   const nextGap = (x) => L.waterZones.find((w) => w.type === 'gap' && w.x0 > x - 1);
   const blockedBefore = (x, to) => L.obstacles.some((o) => o.x > x - 1 && o.x < to);
-  const hitObstacle = () => L.obstacles.some((o) => Math.abs(o.x - bike.x) < o.w / 2 + 0.35 && bike.y - profile(o.x) < o.h - 0.12);
+  const hitObstacle = () => L.obstacles.some((o) => (o.kind === 'pothole' ? Math.abs(o.x - bike.x) < o.w / 2 - 0.05 && bike.y - profile(bike.x) < 0.1 : Math.abs(o.x - bike.x) < o.w / 2 + 0.4 && bike.y - profile(o.x) < o.h - 0.1));
 
   // where the current jump comes down, and how long that takes
   function predict() {
@@ -54,7 +54,7 @@ export function createTrials(L, bike, on) {
       let a = (input.throttle ? surf.accel : 0) * Math.max(0, 1 - bike.v / (surf.top * 0.8));
       if (input.brake) a -= 13 * Math.sign(bike.v || 1);
       a -= G * sinA + surf.drag * 0.12 * bike.v;
-      if (mode.cruise) a = (mode.cruise - bike.v) * 2;
+      if (mode.cruise) a = (mode.cruise - bike.v) * mode.rate;
       const v0 = bike.v;
       bike.v += a * dt;
       if (input.brake && v0 > 0 && bike.v < 0) bike.v = 0;

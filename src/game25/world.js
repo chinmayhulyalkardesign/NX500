@@ -66,13 +66,30 @@ const ROAD_W = 2.7;      // half width
 const APRON_FULL = 210;       // scenery carries on past both ends for the roll-in and the ride-off
 const BLEND = 26;        // metres over which one place becomes the next (full run)
 
-export function buildLevel(scene, shadows, leg, { mobile = false, apron = APRON_FULL, seed = 2025 } = {}) {
+// builds in one go
+export function buildLevel(...args) { const g = buildLevelSteps(...args); let r; do r = g.next(); while (!r.done); return r.value; }
+
+// the same, pausing often, so the next stretch of road can be built while you ride this one.
+// joinL/joinR: this end meets another stage, so stop exactly there. cities: [{ x, name }] signs.
+// clean: no decorative potholes or slabs, because on this road anything like that is a real hazard.
+export function* buildLevelSteps(scene, shadows, leg, opts) {
+  // record exactly what each slice creates: other parts of the game make things between slices
+  const made = { m: [], t: [], x: [], a: [] }, lists = [['m', scene.meshes], ['t', scene.transformNodes], ['x', scene.textures], ['a', scene.materials]];
+  const g = levelSteps(scene, shadows, leg, made, opts);
+  for (;;) {
+    const n = lists.map(([, l]) => l.length), r = g.next();
+    lists.forEach(([k, l], i) => { for (let j = n[i]; j < l.length; j++) made[k].push(l[j]); });
+    if (r.done) return r.value;
+    yield;
+  }
+}
+
+function* levelSteps(scene, shadows, leg, made, { mobile = false, apron = APRON_FULL, seed = 2025, joinL = false, joinR = false, cities = null, clean = false, last = false } = {}) {
   const APRON = apron;
-  const before = { m: new Set(scene.meshes), t: new Set(scene.transformNodes), x: new Set(scene.textures), a: new Set(scene.materials) };
   const L = computeLevel(leg);
   const { startX, finishX, profile, surfNameAt, waterZones, checkpoints, obstacles, marks, biomes } = L;
   const rng = mulberry32(seed);
-  const X0 = startX - APRON, X1 = finishX + APRON;
+  const X0 = startX - (joinL ? 0 : APRON), X1 = finishX + (joinR ? 0 : APRON);
   const detail = mobile ? 0.55 : 1;
 
   // ---------- materials ----------
@@ -203,11 +220,13 @@ export function buildLevel(scene, shadows, leg, { mobile = false, apron = APRON_
   const zFront = [2.1, 2.9, 3.7, 5, 6.6, 9, 12, 17, 25, 38];
   for (const rows of [zBack, zFront]) {
     let prev = null;
-    xs.forEach((x, i) => {
+    for (let i = 0; i < xs.length; i++) {
+      const x = xs[i], edge = i === 0 || i === xs.length - 1;
+      if (i % 6 === 0) yield;
       const col = rows.map((z, j) => {
         const free = j > 4 && !(at(x).terrace > 0.4 && z < 0 && z > -24) ? 1 : 0;   // inner rows stay put so they meet the road
         const step = Math.min(1, (xs[i + 1] ?? x) - x);
-        const jx = free * (noise(x * 3.1, z * 2.3) - 0.5) * step * 1.3, jz = free * (noise(x * 2.7 + 50, z * 1.9) - 0.5) * Math.min(3, Math.abs(z) * 0.16);
+        const jx = (edge ? 0 : free) * (noise(x * 3.1, z * 2.3) - 0.5) * step * 1.3, jz = free * (noise(x * 2.7 + 50, z * 1.9) - 0.5) * Math.min(3, Math.abs(z) * 0.16);
         return [x + jx, land(x + jx, z + jz) - (j === 0 ? 0.3 : j === 1 ? 0.06 : 0), z + jz];   // tucked under the road edge
       });
       if (prev) {
@@ -226,7 +245,7 @@ export function buildLevel(scene, shadows, leg, { mobile = false, apron = APRON_
         }
       }
       prev = col;
-    });
+    }
   }
 
   // ---------- road ----------
@@ -247,6 +266,7 @@ export function buildLevel(scene, shadows, leg, { mobile = false, apron = APRON_
     for (let i = 0; i < n; i++) g.tri(c, P[i], P[(i + 1) % n], grey(v, tint));
   };
   for (let x = X0; x < X1; x += 0.5) {
+    if ((x - X0) % 16 === 0) yield;
     const name = surfAt(x + 0.25), next = surfAt(x + 0.75);
     const g = chunk(x).road, T = at(x).tint, b = x + 0.5, ya = profile(x), yb = profile(b);
     if (name === 'wood') {                               // the deck itself is a bridge; this is the gorge floor below it
@@ -262,7 +282,8 @@ export function buildLevel(scene, shadows, leg, { mobile = false, apron = APRON_
     }
     const wob = name === 'tarmac' || name === 'wet_tarmac' ? 0 : 0.22;   // loose surfaces have ragged edges
     const e = (q, s) => s * (ROAD_W + (noise(q * 0.9, s * 9) - 0.5) * 2 * wob);
-    const v = ROAD[name] * (name === 'tarmac' || name === 'wet_tarmac' ? 1 : 0.97 + 0.06 * noise(x * 0.7));
+    const v = (clean && name === 'wet_tarmac' ? 0.55 : ROAD[name]) *      // lighter where small dark hazards must stand out
+       (name === 'tarmac' || name === 'wet_tarmac' ? 1 : 0.97 + 0.06 * noise(x * 0.7));
     const c = grey(v, T);
     g.quad([x, ya, e(x, -1)], [b, yb, e(b, -1)], [b, yb, e(b, 1)], [x, ya, e(x, 1)], c);
     // kerb: the visible thickness of the road
@@ -272,15 +293,15 @@ export function buildLevel(scene, shadows, leg, { mobile = false, apron = APRON_
     if (name === 'tarmac' || name === 'wet_tarmac') {
       for (const s of [-1, 1]) decal(g, x, b, s * 2.42, s * 2.3, 0.97, T);
       if (i % 12 < 6) decal(g, x, b, -0.07, 0.07, 0.97, T);
-      if (name === 'wet_tarmac' && rng() < 0.2) splat(g, x, (rng() - 0.5) * 4, 0.9 + rng() * 1.5, 0.22 + rng() * 0.35, 0.80, T);
-      if (name === 'tarmac' && rng() < 0.02) decal(g, x, Math.min(b + 1, X1), -1.9, -0.6, 0.52, T, 0.012);
+      if (!clean && name === 'wet_tarmac' && rng() < 0.2) splat(g, x, (rng() - 0.5) * 4, 0.9 + rng() * 1.5, 0.22 + rng() * 0.35, 0.80, T);
+      if (!clean && name === 'tarmac' && rng() < 0.02) decal(g, x, Math.min(b + 1, X1), -1.9, -0.6, 0.52, T, 0.012);
     } else if (name === 'gravel') {
       for (const s of [-1, 1]) decal(g, x, b, s * 1.2 - 0.3, s * 1.2 + 0.3, 0.68, T, 0.014);
       for (let k = 0; k < 4 * detail; k++) { const r = 0.03 + rng() * rng() * 0.13, z = (rng() - 0.5) * 6.2, px = x + rng() * 0.5; g.blob(px, profile(px) + r * 0.3, z, r, r * 0.7, r, grey(0.45 + rng() * 0.45, T), 0.3); }
     } else if (name === 'broken') {
-      if (rng() < 0.26) splat(g, x, (rng() - 0.5) * 4.2, 0.4 + rng() * 0.7, 0.25 + rng() * 0.45, 0.36, T);
+      if (!clean && rng() < 0.26) splat(g, x, (rng() - 0.5) * 4.2, 0.4 + rng() * 0.7, 0.25 + rng() * 0.45, 0.36, T);
       if (rng() < 0.30) { const z = (rng() - 0.5) * 4; decal(g, x, b, z, z + 0.05, 0.30, T); }
-      if (rng() < 0.4) { const r = 0.08 + rng() * 0.16, z = (rng() < 0.5 ? -1 : 1) * (1.4 + rng() * 1.6); g.box(x, ya + r * 0.25, z, r * 2.4, r * 0.7, r * 1.9, grey(0.55 + rng() * 0.2, T), rng() * 3); }
+      if (!clean && rng() < 0.4) { const r = 0.08 + rng() * 0.16, z = (rng() < 0.5 ? -1 : 1) * (1.4 + rng() * 1.6); g.box(x, ya + r * 0.25, z, r * 2.4, r * 0.7, r * 1.9, grey(0.55 + rng() * 0.2, T), rng() * 3); }
     } else if (name === 'sand') {
       if (i % 2 === 0) decal(g, x, x + 0.13, -2.4 + noise(x) * 1.2, 1.2 + noise(x, 5) * 1.3, 0.84, T);
     } else if (name === 'mud') {
@@ -334,6 +355,7 @@ export function buildLevel(scene, shadows, leg, { mobile = false, apron = APRON_
   // ---------- planting ----------
   const propsAt = (x) => chunk(Math.min(X1 - 1, Math.max(X0, x))).props;
   const leafAt = (x, z) => at(x).leaf * (0.86 + 0.28 * rng()) + ss(-z, 14, 70) * 0.16;   // paler with distance
+  const nameMats = [];
   const lampsAt = (x) => chunk(Math.min(X1 - 1, Math.max(X0, x))).lamps;
   const branch = (g, p, q, r, col) => g.beam(p, q, r, r * 0.6, col);
   const make = {
@@ -445,6 +467,7 @@ export function buildLevel(scene, shadows, leg, { mobile = false, apron = APRON_
     pine: [-8, -70], poplar: [-12, -58], crop: [-4.6, -34], stack: [-10, -46], tower: [-19, -72], gopuram: [-20, -34] };
   for (const kind of Object.keys(Z)) {
     for (let x = X0 + 2; x < X1 - 6; x += 10) {
+      yield;
       const id = idAt(x), per = BIOMES[id][kind] * (kind === 'grass' || kind === 'bush' || kind === 'crop' ? detail : 1) / 10;
       let n = Math.floor(per) + (rng() < per % 1 ? 1 : 0);
       if (kind === 'tree' || kind === 'palm' || kind === 'pine') n = Math.round(n * (0.35 + 1.3 * noise(x * 0.045 + 80)));   // clearings and thickets
@@ -455,6 +478,7 @@ export function buildLevel(scene, shadows, leg, { mobile = false, apron = APRON_
         const z = near ? 3.7 + rng() * 2 : lerp(Z[kind][0], Z[kind][1], kind === 'tree' || kind === 'pine' || kind === 'crop' || kind === 'tower' ? k : k * k);
         if (inChannel(px, z, ['huts', 'temple', 'tower', 'gopuram', 'stack'].includes(kind) ? 6 : 0)) continue;
         if (kind !== 'grass' && !near && byFall(px, z)) continue;
+        if (cities && kind !== 'grass' && z > -15 && cities.some((c) => Math.abs(px - c.x - 2) < 13)) continue;   // keep city names readable
         const y = land(px, z), lk = lakeAt(px);
         if (lk && y < lk.y + 0.25) continue;                                      // nothing grows under the lake
         if (['huts', 'temple', 'tower', 'gopuram'].includes(kind) && Math.abs(land(px + 2.5, z) - land(px - 2.5, z)) > 1.6) continue;
@@ -469,6 +493,7 @@ export function buildLevel(scene, shadows, leg, { mobile = false, apron = APRON_
   const gates = [startX, finishX, ...checkpoints.map((c) => c.x)];
   const dryRoad = (x, pad = 2) => !gates.some((q) => Math.abs(q - x) < 1.3) && !waterZones.some((w) => x > w.x0 - pad && x < w.x1 + pad) && !marks.bridges.some((b) => x > b.x0 - pad && x < b.x1 + pad);
   for (let x = X0 + 4; x < X1 - 4; x += 1) {
+    if (Math.round(x - X0) % 24 === 0) yield;
     const B = BIOMES[idAt(x)], T = at(x).tint, g = propsAt(x), i = Math.round(x - X0);
     // black-and-white parapet stones: the signature of a Sahyadri ghat road
     if (B.parapet && i % 2 === 0 && dryRoad(x) && i % 46 < 38) for (const z of [-3.15, 3.2]) g.box(x, profile(x) + 0.17, z, 1.15, 0.62, 0.3, grey((i / 2) % 2 ? 0.13 : 0.98, T), 0, 0.9);
@@ -601,7 +626,7 @@ export function buildLevel(scene, shadows, leg, { mobile = false, apron = APRON_
 
   // ---------- turbines ----------
   const spin = [];
-  for (let x = startX - 30; x < finishX + 140; x += 76) {
+  for (let x = Math.max(X0, startX - 30); x < Math.min(X1 - 36, finishX + 140); x += 76) {
     if (!BIOMES[idAt(x)].turbines) continue;
     const px = x + rng() * 34, z = -48 - rng() * 30, y = land(px, z), T = at(px).tint, H = 19 + rng() * 6, g = propsAt(px);
     g.beam([px, y - 1, z], [px, y + H, z], 0.5, 0.26, grey(0.80, T), 8); g.box(px, y + H, z + 0.3, 0.8, 0.8, 2, grey(0.74, T));
@@ -627,11 +652,12 @@ export function buildLevel(scene, shadows, leg, { mobile = false, apron = APRON_
   const ridgeH = (x, i) => { const [a, b, t] = mixAt(x); return lerp(a.ridge[i] * SHAPES[a.shape](x, i), b.ridge[i] * SHAPES[b.shape](x, i), t); };
   const ridgeBase = (x) => { const lk = lakeAt(x), s = sample(SW, x) - at(x).front * 0.5; return lk ? lerp(s, lk.y, at(x).lake) : s; };
   const SUN = [0.42, 0.72, 0.55];
-  LAYERS.forEach((ly, i) => {
-    const pad = 60 + i * 80, step = 3 + i * 1.2, ROWS = 9;
+  for (let i = 0; i < LAYERS.length; i++) {
+    const ly = LAYERS[i], pad = 60 + i * 80, padL = joinL ? 4 : pad, padR = joinR ? 4 : pad, step = 3 + i * 1.2, ROWS = 9;
     let g = new Geo(rng), prev = null, seg = 0;
     const flush = () => { const m = g.mesh('ridge' + i, scene, skyMat); if (m) m.applyFog = false; g = new Geo(rng); };
-    for (let x = X0 - pad; x <= X1 + pad; x += step) {
+    for (let x = X0 - padL; x <= X1 + padR; x += step) {
+      if (seg % 5 === 0) yield;
       const cx = Math.min(X1, Math.max(X0, x)), h = ridgeH(x, i), base = ridgeBase(cx), B = at(cx), hz = hazeAt(cx);
       const col = Array.from({ length: ROWS }, (_, r) => {
         const t = r / (ROWS - 1), j = noise(x * 0.5 + i, r * 3.7);
@@ -662,7 +688,7 @@ export function buildLevel(scene, shadows, leg, { mobile = false, apron = APRON_
       break;
     }
     flush();
-  });
+  }
 
   // ---------- drifting cloud banks ----------
   const mists = [];
@@ -687,28 +713,43 @@ export function buildLevel(scene, shadows, leg, { mobile = false, apron = APRON_
     const wing = (k) => { const g = new Geo(rng); g.tri([0.22, 0, 0], [-0.18, 0, 0], [-0.12, 0, k * 0.95], [1, 1, 1]); return g; };
     for (let f = 0; f < 3; f++) for (let i = 0; i < 6; i++) {
       const root = new TransformNode('birdRoot', scene), w = [-1, 1].map((k) => { const m = wing(k).mesh('wing', scene, mat); m.unfreezeWorldMatrix(); m.doNotSyncBoundingInfo = false; m.parent = root; return m; });
-      root.scaling.setAll(0.95);
+      root.scaling.setAll(0.95); root.setEnabled(false);
       birds.push({ root, w, f, dx: -Math.abs(i - 2.5) * 1.5, dz: (i - 2.5) * 1.3, dy: rng() * 0.6, ph: rng() * 6 });
     }
   }
 
   // ---------- things in the road ----------
-  {
-    const g = new Geo(rng), one = [1, 1, 1];
-    for (const o of obstacles) {
-      const y = profile(o.x), w = o.w, h = o.h;
-      if (o.kind === 'rocks') for (let z = -2.3; z <= 2.3; z += 0.75) { const r = h * (0.62 + rng() * 0.2); g.blob(o.x + (rng() - 0.5) * w * 0.4, y + h * 0.42, z, Math.max(r, w * 0.5), h * 0.62, r * 1.1, g.jit(one, 0.1), 0.2); }
-      else if (o.kind === 'bale') for (let z = -1.9; z <= 1.9; z += 1.27) g.box(o.x, y + h / 2, z, w, h, 1.18, g.jit(one, 0.12), (rng() - 0.5) * 0.14);
-      else if (o.kind === 'log') { g.beam([o.x, y + h * 0.5, -2.7], [o.x + 0.1, y + h * 0.5, 2.7], h * 0.52, h * 0.46, one, 8); if (w > 1.3) g.beam([o.x + w * 0.5, y + h * 0.3, -2.4], [o.x + w * 0.45, y + h * 0.3, 2.5], h * 0.32, h * 0.3, one, 7); }
-      else if (o.kind === 'barrier') { for (const z of [-1.35, 1.35]) { g.box(o.x, y + h * 0.72, z, 0.14, h * 0.5, 2.4, one); for (const k of [-1, 1]) g.beam([o.x - 0.32, y, z + k], [o.x, y + h * 0.9, z + k], 0.05, 0.04, [0.6, 0.6, 0.6]); for (const k of [-1, 1]) g.beam([o.x + 0.32, y, z + k], [o.x, y + h * 0.9, z + k], 0.05, 0.04, [0.6, 0.6, 0.6]); } if (w > 1.3) for (const z of [-1.9, 0, 1.9]) g.beam([o.x + w * 0.4, y, z], [o.x + w * 0.4, y + h * 0.8, z], 0.22, 0.05, one, 6); }
-      else for (let z = -1.9; z <= 1.9; z += 0.95) g.box(o.x + (rng() - 0.5) * 0.15, y + h / 2, z, w * 0.95, h, 0.84, g.jit(one, 0.14), (rng() - 0.5) * 0.2);
+  // what Indian highways really leave lying about. Dark against the road, never red.
+  for (const o of obstacles) {
+    const g = propsAt(o.x), T = at(o.x).tint, y = profile(o.x), { w, h } = o;
+    const stones = (n, sx, sz, r0) => { for (let i = 0; i < n; i++) { const r = r0 * (0.4 + rng() * 0.8), x = o.x + (rng() - 0.5) * sx, z = (rng() - 0.5) * sz; g.blob(x, profile(x) + r * 0.35, z, r * 1.2, r * 0.8, r, grey(0.24 + rng() * 0.2, T), 0.28); } };
+    if (o.kind === 'pothole') {
+      const z = (rng() - 0.5) * 0.4, rz = 0.85 + rng() * 0.4;
+      splat(g, o.x, z, w * 0.66, rz * 1.32, 0.36, T, 0.026); splat(g, o.x, z, w * 0.5, rz, 0.07, T, 0.034);
+      if (rng() < 0.5) splat(g, o.x + w * 0.05, z + 0.1, w * 0.27, rz * 0.5, 0.5, T, 0.04);          // rainwater
+      stones(7, w * 1.7, rz * 3, 0.09);
+    } else if (o.kind === 'boulder') {
+      const r = h * 0.72; g.blob(o.x, y + h * 0.44, (rng() - 0.5) * 0.3, Math.max(r, w * 0.5), h * 0.62, r * 1.15, grey(0.22, T), 0.2);
+      if (w > 0.85) g.blob(o.x + (rng() - 0.5) * w * 0.5, y + h * 0.3, 0.75 + rng() * 0.3, r * 0.6, h * 0.42, r * 0.6, grey(0.27, T), 0.25);
+      stones(9, w * 3, 4, 0.12);
+    } else if (o.kind === 'rubble') {        // a small slide, thick on the hill side and thinning across the road
+      for (let i = 0; i < 17; i++) { const k = rng(), z = -2.9 + k * 4.4, r = h * (0.62 - 0.28 * k) * (0.7 + rng() * 0.5); g.blob(o.x + (rng() - 0.5) * w * (1 - 0.3 * k), y + r * 0.45, z, r * 1.2, r * 0.85, r, grey(0.2 + rng() * 0.14, T), 0.28); }
+      stones(12, w * 1.8, 5, 0.1);
+    } else if (o.kind === 'branch') {
+      const a = (rng() - 0.5) * 0.5, A = [o.x - a, y + h * 0.45, -2.5], B = [o.x + a, y + h * 0.36, 1.5 + rng() * 0.7];
+      g.beam(A, B, h * 0.42, h * 0.2, grey(0.17, T), 7);
+      for (let i = 0; i < 6; i++) { const t = 0.3 + rng() * 0.7, p = [lerp(A[0], B[0], t), lerp(A[1], B[1], t), lerp(A[2], B[2], t)], q = [p[0] + (rng() - 0.5) * w * 1.5, y + 0.12 + rng() * h, p[2] + 0.3 + rng() * 0.7]; g.beam(p, q, 0.05, 0.02, grey(0.2, T), 3); g.blob(q[0], q[1], q[2], 0.26, 0.16, 0.26, grey(at(o.x).leaf * 0.75, T), 0.3); }
+    } else {                                 // a shredded truck tyre
+      for (let k = 0; k < 2; k++) { let p = null; const oz = (k - 0.5) * 0.95, ox = o.x + (rng() - 0.5) * 0.4, R0 = w * 0.55; for (let i = 0; i <= 6; i++) { const a = 0.35 + (i / 6) * 2.4, q = [ox - Math.cos(a) * R0, y + Math.sin(a) * h * 0.95, oz + (i - 3) * 0.06]; if (p) { g.beam(p, q, 0.13, 0.13, grey(0.09, T), 4); } p = q; } }
+      for (let i = 0; i < 6; i++) { const x = o.x + (rng() - 0.5) * w * 3; g.box(x, profile(x) + 0.05, (rng() - 0.5) * 2.6, 0.3 + rng() * 0.3, 0.06, 0.16, grey(0.1, T), rng() * 3); }
     }
-    const m = g.mesh('obstacles', scene, redMat); if (m) { m.receiveShadows = true; shadows.addShadowCaster(m); }
   }
+  yield;
 
   // ---------- upload ----------
   for (const [k, c] of chunks) {
-    const l = c.land.mesh('land' + k, scene, landMat), r = c.road.mesh('road' + k, scene, landMat), p = c.props.mesh('props' + k, scene, landMat);
+    yield;
+    const l = c.land.mesh('land' + k, scene, landMat); yield; const r = c.road.mesh('road' + k, scene, landMat), p = c.props.mesh('props' + k, scene, landMat);
     for (const m of [l, r, p]) if (m) m.receiveShadows = true;
     if (p) shadows.addShadowCaster(p);
     c.lamps.mesh('lamps' + k, scene, lampMat);
@@ -727,16 +768,29 @@ export function buildLevel(scene, shadows, leg, { mobile = false, apron = APRON_
     return solid('archBeam', 0.2, 0.42, 6.5, ax, y + 4.0, 0, mat);
   };
   const checkMarkers = checkpoints.map((c) => ({ x: c.x, mesh: arch(c.x, redMat) }));
-  arch(finishX, redMat); solid('finishBeam2', 0.2, 0.42, 6.1, finishX, profile(finishX) + 3.3, 0, redMat);
-  {
+  if (!cities || last) { arch(finishX, redMat); solid('finishBeam2', 0.2, 0.42, 6.1, finishX, profile(finishX) + 3.3, 0, redMat);
     const g = new Geo(rng);      // chequered finish line
     for (let i = 0; i < 3; i++) for (let j = 0; j < 12; j++) decal(g, finishX + i * 0.45, finishX + (i + 1) * 0.45, -2.7 + j * 0.45, -2.25 + j * 0.45, (i + j) % 2 ? 0.1 : 1, [1, 1, 1], 0.03);
     const m = g.mesh('chequer', scene, landMat); m.receiveShadows = true;
   }
-  arch(startX, blackMat);
+  // each city: its name standing in the landscape for the side view, and over the road for the rider
+  for (const c of cities || []) {
+    yield;
+    const y = profile(c.x), name = c.name.toUpperCase();
+    arch(c.x, blackMat);
+    const tex = new DynamicTexture('cityTex', { width: 1024, height: 192 }, scene, true), x2 = tex.getContext(); x2.clearRect(0, 0, 1024, 192);
+    let size = 190; x2.font = `900 ${size}px "Arial Black", Arial, sans-serif`; const w0 = x2.measureText(name).width; size = Math.min(190, size * 1000 / w0); x2.font = `900 ${size}px "Arial Black", Arial, sans-serif`;
+    const wide = x2.measureText(name).width / 1024; x2.fillStyle = '#fff'; x2.textBaseline = 'middle'; x2.textAlign = 'center'; x2.fillText(name, 512, 104); tex.update(); tex.hasAlpha = true;
+    const face = (nm, v, w, h) => { const m = new StandardMaterial(nm, scene); m.diffuseTexture = tex; m.useAlphaFromDiffuseTexture = true; m.disableLighting = true; m.specularColor = Color3.Black(); m.emissiveColor = new Color3(v, v, v); m.backFaceCulling = false; const p = MeshBuilder.CreatePlane(nm, { width: w, height: h, sideOrientation: 2 }, scene); p.material = m; p.isPickable = false; return p; };
+    const W = 19, H = W * 192 / 1024, zz = -8.5, low = Math.min(land(c.x - 6, zz), land(c.x, zz), land(c.x + 10, zz));
+    const big = face('cityName', 0.09, W, H); big.position.set(c.x + 2 + W * wide * 0.1, Math.max(low, y - 0.6) + H / 2 - 0.2, zz); nameMats.push(big.material);
+    const over = face('citySign', 0.97, 6, 1.125); over.position.set(c.x - 0.13, y + 4.95, 0); over.rotation.y = -Math.PI / 2;
+    solid('cityBoard', 0.12, 1.25, 6.3, c.x, y + 4.95, 0, blackMat);
+  }
+  if (!joinL) arch(startX, blackMat);
   const lampOffMat = flat('lampOff', Color3.FromHexString('#26282c'));
   const lampOnMat = flat('lampOn', RED, 0.2); lampOnMat.emissiveColor = RED.scale(0.55);
-  const startLamps = [-1, 0, 1].map((i) => solid('lamp', 0.36, 0.36, 0.95, startX, profile(startX) + 4.4, i * 1.7, lampOffMat));
+  const startLamps = joinL ? [] : [-1, 0, 1].map((i) => solid('lamp', 0.36, 0.36, 0.95, startX, profile(startX) + 4.4, i * 1.7, lampOffMat));
 
   // ---------- per-frame life ----------
   let time = 0;
@@ -748,6 +802,7 @@ export function buildLevel(scene, shadows, leg, { mobile = false, apron = APRON_
     glint.uOffset = (glint.uOffset + dt * 0.014) % 1;
     for (const q of mists) q.m.position.x = q.x + Math.sin(time * 0.05 * q.s + q.x) * 14;
     for (const b of birds) {
+      b.root.setEnabled(true);
       const cx = focusX + ((time * (2.2 + b.f * 0.5) + b.f * 53) % 130) - 60;
       b.root.position.set(cx + b.dx, sample(SW, focusX) + 11 + b.f * 3 + b.dy + Math.sin(time * 0.4 + b.f) * 1.2, -30 - b.f * 14 + b.dz);
       const flap = Math.sin(time * 7 + b.ph) * 0.55 * (0.4 + 0.6 * Math.max(0, Math.sin(time * 0.6 + b.f * 2))) + 0.12;
@@ -760,6 +815,7 @@ export function buildLevel(scene, shadows, leg, { mobile = false, apron = APRON_
   const setDaylight = (d) => {
     const k = 0.24 + 0.76 * d;
     for (const m of glows) if (m.name !== 'bird') m.emissiveColor.set(k * (0.9 + 0.1 * d), k * (0.94 + 0.06 * d), k * (1.06 - 0.06 * d));
+    for (const m of nameMats) { const v = lerp(0.92, 0.09, ss(d, 0.3, 0.6)); m.emissiveColor.set(v, v, v); }   // black by day, lit by night
     const l = lerp(1, 0.3, ss(d, 0.25, 0.7)); lampMat.emissiveColor.set(l, l, l);
     redMat.emissiveColor.copyFrom(RED.scale(0.25 + 0.4 * (1 - d)));
   };
@@ -769,8 +825,8 @@ export function buildLevel(scene, shadows, leg, { mobile = false, apron = APRON_
     for (const m of made.m) { const i = list.indexOf(m); if (i >= 0) list.splice(i, 1); m.dispose(); }
     for (const n of made.t) n.dispose(); for (const x of made.x) x.dispose(); for (const a of made.a) a.dispose();
   };
-  const made = { m: scene.meshes.filter((m) => !before.m.has(m)), t: scene.transformNodes.filter((n) => !before.t.has(n)), x: scene.textures.filter((x) => !before.x.has(x)), a: scene.materials.filter((a) => !before.a.has(a)) };
+  const setActive = (on) => { for (const m of made.m) m.setEnabled(on); };
 
-  return { ...L, checkMarkers, startLamps, lampOnMat, lampOffMat, update, atmosphereAt, setDaylight, dispose, groundLine: (x) => sample(S, x),
+  return { ...L, checkMarkers, startLamps, lampOnMat, lampOffMat, update, atmosphereAt, setDaylight, setActive, dispose, groundLine: (x) => sample(S, x),
     groundAt: (x, z) => (Math.abs(z) < 3 ? profile(x) : land(x, z)) };
 }
