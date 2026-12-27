@@ -8,38 +8,72 @@
       html, body { margin: 0; height: 100%; overflow: hidden; background: #edeef0;
         touch-action: none; overscroll-behavior: none; -webkit-user-select: none; user-select: none; }
       canvas { display: block; width: 100%; height: 100%; outline: none; touch-action: none; }
+      /* ---------- menu: every ride is a card made from a frame of the ride itself ---------- */
       #startScreen {
-        position: fixed; inset: 0; z-index: 15; display: flex; flex-direction: column;
-        align-items: center; justify-content: center; text-align: center;
-        background: #000; color: #f2f2f2; font-family: monospace;
+        --heavy: "Arial Black", "Helvetica Neue", Helvetica, Arial, sans-serif;
+        position: fixed; inset: 0; z-index: 15; overflow: auto; touch-action: pan-y; -webkit-overflow-scrolling: touch;
+        background: #0b0b0c; color: #f2f2f2; font: 15px/1.4 monospace; box-sizing: border-box;
+        padding: max(18px, env(safe-area-inset-top, 0px)) max(20px, env(safe-area-inset-right, 0px)) 14px max(20px, env(safe-area-inset-left, 0px));
+        display: flex; flex-direction: column; gap: 14px;
       }
-      #startScreen .title { font-size: clamp(26px, 5vw, 46px); font-weight: 700; letter-spacing: 0.1em; line-height: 1.35; }
-      #startScreen .title span { color: #8a8c90; font-size: 0.5em; letter-spacing: 0.22em; }
-      #startLoading { margin-top: 34px; font-size: 13px; letter-spacing: 0.25em; color: #7a7c80; }
-      #startBtn {
-        display: none; margin-top: 34px; font-family: monospace; font-size: 16px; font-weight: 700;
-        letter-spacing: 0.2em; padding: 13px 44px; background: transparent; border: 2px solid #ff2e2e;
-        color: #ff2e2e; cursor: pointer;
+      #startScreen *, #startScreen *::before { box-sizing: border-box; }
+      #startScreen header { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; }
+      #startScreen h1 { margin: 0; font: 900 26px/1 var(--heavy); letter-spacing: -0.01em; }
+      #howto { color: #b9bbbf; } #howto .thumbs { display: none; }
+      @media (pointer: coarse) { #howto .keys { display: none; } #howto .thumbs { display: inline; } }
+      #cards { flex: 1; min-height: 0; display: grid; gap: 12px; grid-template-columns: 1.6fr 1fr 1fr; grid-template-rows: repeat(3, minmax(168px, 1fr)); }
+      .card {
+        position: relative; display: block; overflow: hidden; padding: 0; border: 0; margin: 0; text-align: left; text-decoration: none; cursor: pointer;
+        color: #111214; background: #c9ccd0; font: inherit; -webkit-tap-highlight-color: transparent;
       }
-      #startBtn:hover { background: rgba(255, 46, 46, 0.12); }
-      #fullRunBtn {
-        display: none; margin-top: 14px; font-family: monospace; font-size: 13px; padding: 10px 16px;
-        background: transparent; border: 0; color: #9a9ca0; text-decoration: underline; cursor: pointer;
+      .card img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 30% 62%; transition: transform 0.5s cubic-bezier(0.2, 0.7, 0.2, 1); }
+      .card strong { position: absolute; left: 14px; top: 12px; right: 14px; font: 900 clamp(19px, 1.75vw, 27px)/1 var(--heavy); letter-spacing: -0.015em; }
+      .card .foot { position: absolute; left: 0; bottom: 0; right: 0; display: flex; justify-content: space-between; gap: 10px; padding: 7px 14px 8px; background: #0b0b0c; color: #e4e5e7; font-size: 14px; }
+      .card .what { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .card .best { color: #ff5a5a; white-space: nowrap; }
+      .card:hover img { transform: scale(1.045); }
+      .card:hover .foot { background: #ff2e2e; color: #0b0b0c; } .card:hover .best { color: #0b0b0c; }
+      .card:focus-visible { outline: 3px solid #ff2e2e; outline-offset: 3px; }
+      .card:active img { transform: scale(1.0); }
+      #k2kBtn { grid-row: 1 / -1; background: #1c1d1f; color: #f4f4f4; }
+      #k2kBtn img { object-position: 19% 50%; }
+      #k2kBtn .big { position: absolute; left: 24px; right: 24px; bottom: 22px; display: block; }
+      #k2kBtn strong { position: static; display: block; font-size: clamp(34px, 4.7vw, 76px); line-height: 0.92; letter-spacing: -0.03em; }
+      #k2kBtn .line { display: block; margin-top: 12px; font-size: 16px; }
+      #k2kBtn .go { display: inline-block; margin-top: 16px; padding: 12px 26px; background: #ff2e2e; color: #0b0b0c; font-weight: 700; font-size: 17px; }
+      #k2kBtn:hover .go { background: #f4f4f4; } #k2kBtn:disabled { cursor: default; } #k2kBtn:disabled .go { background: #3a3b3e; color: #c9cace; }
+      #k2kBtn .best { margin-left: 16px; color: #f4f4f4; }
+      #credits { font-size: 12px; color: #8f9195; } #credits a { color: inherit; }
+      /* ---------- one ride chosen: its picture fills the screen while it loads ---------- */
+      #ready { display: none; }
+      body.picked #startScreen { padding: 0; }
+      body.picked #startScreen > :not(#ready) { display: none; }
+      body.picked #ready { display: block; position: absolute; inset: 0; color: #111214; background: #c9ccd0; }
+      #ready img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 30% 60%; }
+      #ready h2 { position: absolute; left: max(28px, env(safe-area-inset-left, 0px)); top: max(26px, env(safe-area-inset-top, 0px)); right: 28px; margin: 0; font: 900 clamp(38px, 8vw, 104px)/0.92 var(--heavy); letter-spacing: -0.03em; }
+      #ready .bar { position: absolute; left: 0; right: 0; bottom: 0; display: flex; align-items: center; gap: 22px; padding: 16px max(28px, env(safe-area-inset-right, 0px)) max(16px, env(safe-area-inset-bottom, 0px)) max(28px, env(safe-area-inset-left, 0px)); background: #0b0b0c; color: #f2f2f2; flex-wrap: wrap; }
+      #ready .bar p { margin: 0; flex: 1; min-width: 180px; }
+      #startBtn { display: none; font: 700 17px monospace; padding: 13px 34px; min-height: 48px; background: #ff2e2e; border: 0; color: #0b0b0c; cursor: pointer; }
+      #startBtn:hover { background: #f4f4f4; } #startBtn:focus-visible, #ready a:focus-visible { outline: 3px solid #f4f4f4; outline-offset: 3px; }
+      #ready a { color: #f2f2f2; padding: 12px 0; } #startLoading { color: #b9bbbf; }
+      @media (max-width: 900px) {
+        #cards { grid-template-columns: 1fr 1fr 1fr; grid-template-rows: clamp(270px, 44vh, 520px); grid-auto-rows: clamp(158px, 21vh, 250px); flex: none; }
+        #k2kBtn { grid-row: auto; grid-column: 1 / -1; } #k2kBtn img { object-position: 19% 84%; }
+        .card .foot:has(.best:not(:empty)) .what { display: none; }
+        #k2kBtn strong { font-size: clamp(36px, 9.4vw, 64px); }
+        #startScreen { gap: 12px; }
       }
-      #fullRunBtn:hover { color: #f2f2f2; }
-      #modeDivider {
-        display: none; align-items: center; gap: 14px; margin-top: 26px; width: 260px;
+      @media (max-width: 620px) {
+        #cards { grid-template-columns: 1fr 1fr; grid-template-rows: clamp(400px, 66vh, 500px); grid-auto-rows: 176px; gap: 10px; }
+        #k2kBtn strong { font-size: 12.5vw; }
+        #k2kBtn .big { left: 18px; right: 18px; bottom: 18px; } #k2kBtn .best { display: block; margin: 12px 0 0; }
+        .card strong { font-size: 19px; left: 12px; top: 11px; right: 8px; } .card .foot { padding: 7px 12px 8px; font-size: 13px; }
+        /* picture on top, title on the dark ground below it, so the bike is never covered */
+        #k2kBtn { background: #353738; } #k2kBtn img { height: 66%; object-position: 20% 66%; -webkit-mask-image: linear-gradient(#000 82%, transparent); mask-image: linear-gradient(#000 82%, transparent); }
+        #startScreen { padding-left: 14px; padding-right: 14px; } #startScreen header { flex-direction: column; gap: 6px; }
       }
-      #modeDivider .line { flex: 1; height: 1px; background: #333; }
-      #modeDivider .label { font-family: monospace; font-size: 13px; color: #8a8c90; white-space: nowrap; }
-      #legPicker { display: flex; gap: 12px; margin-top: 30px; flex-wrap: wrap; justify-content: center; }
-      #legPicker .legBtn {
-        font-family: monospace; font-size: 11px; letter-spacing: 0.16em; padding: 9px 16px;
-        border: 1px solid #444; color: #8a8c90; text-decoration: none;
-        transition: border-color 0.15s, color 0.15s;
-      }
-      #legPicker .legBtn:hover { border-color: #aaa; color: #ddd; }
-      #legPicker .legBtn.active { border-color: #ff2e2e; color: #ff2e2e; }
+      @media (max-height: 460px) and (min-width: 621px) { #k2kBtn strong { font-size: 40px; } #k2kBtn .big { bottom: 16px; } #k2kBtn .line { margin-top: 8px; } #k2kBtn .go { margin-top: 12px; } #ready .bar { padding-top: 10px; padding-bottom: 10px; } }
+      @media (prefers-reduced-motion: reduce) { .card img { transition: none; } }
       .hud {
         position: fixed; font-family: monospace; color: #17181a; user-select: none;
         letter-spacing: 0.08em; z-index: 5;
@@ -74,48 +108,43 @@
       }
       @media (orientation: portrait) and (pointer: coarse) { body.riding:not(.k2k) #rotate { display: flex; } }
       body:not(.riding) .hud, body.k2k .hud { visibility: hidden; }
-      #k2kBtn { margin-top: 34px; font-family: monospace; padding: 18px 30px; background: #ff2e2e; border: 0; color: #0a0a0a; cursor: pointer; max-width: calc(100vw - 40px); }
-      #k2kBtn strong { display: block; font-size: clamp(24px, 7vw, 34px); letter-spacing: 0.03em; }
-      #k2kBtn span { display: block; font-size: 14px; margin-top: 6px; }
-      #k2kBtn:hover { background: #ff5252; } #k2kBtn:disabled { opacity: 0.45; cursor: default; }
-      #k2kBtn:focus-visible { outline: 2px solid #f2f2f2; outline-offset: 3px; }
-      #howto { margin-top: 14px; font-size: 14px; color: #c4c6ca; } #howto .thumbs { display: none; }
-      @media (pointer: coarse) { #howto .keys { display: none; } #howto .thumbs { display: inline; } }
-      #credits { margin-top: 26px; font-size: 10px; letter-spacing: 0.06em; color: #85878b; }
-      #credits a { color: inherit; }
-      /* short screens (phones in landscape): tighten the menu so nothing is cut off */
-      @media (max-height: 460px) {
-        #startScreen .title { font-size: 24px; line-height: 1.15; }
-        #legPicker { margin-top: 14px; gap: 8px; padding: 0 16px; }
-        #legPicker .legBtn { padding: 9px 11px; font-size: 10px; letter-spacing: 0.08em; }
-        #startLoading, #startBtn { margin-top: 14px; }
-        #startBtn { padding: 9px 40px; }
-        #k2kBtn { margin-top: 12px; padding: 10px 24px; }
-        #modeDivider { margin-top: 10px; }
-        #fullRunBtn { margin-top: 10px; padding: 9px 28px; }
-        #credits { margin-top: 10px; }
-      }
     </style>
   </head>
   <body>
     <canvas id="c"></canvas>
     <div id="startScreen">
-      <div class="title">NX500<br><span>— THE GAME —</span></div>
-      <button id="k2kBtn" disabled><strong>NUMB AND NUMBER</strong><span>Srinagar to Kanyakumari, one life, against the clock</span></button>
-      <div id="howto"><span class="keys">W gas, S brake, Space jump</span><span class="thumbs">Right thumb gas, left thumb jump</span></div>
-      <div id="modeDivider"><span class="line"></span><span class="label">or just enjoy the ride</span><span class="line"></span></div>
-      <div id="legPicker">
-        <a class="legBtn" data-leg="pune" href="?leg=pune">Pune plateau</a>
-        <a class="legBtn" data-leg="ghats" href="?leg=ghats">Into the ghats</a>
-        <a class="legBtn" data-leg="valley" href="?leg=valley">Mulshi valley</a>
-        <a class="legBtn" data-leg="kaas" href="?leg=kaas">Kaas plateau</a>
-        <a class="legBtn" data-leg="creeks" href="?leg=creeks">Creeks &amp; backwaters</a>
-      </div>
-      <button id="startBtn">START</button>
-      <div id="startLoading">Loading</div>
-      <button id="fullRunBtn">Pune to Kaas, non-stop</button>
-      <div id="credits">Motorcycle based on <a href="https://sketchfab.com/3d-models/nx500-64c0d16390394f848e82af0c5f0ce81b" target="_blank" rel="noopener">“Nx500” by Hiamproyou1</a> · CC BY 4.0</div>
+      <header><h1>NX500</h1><div id="howto"><span class="keys">W gas, S brake, Space jump</span><span class="thumbs">Right thumb gas, left thumb jump</span></div></header>
+      <main id="cards">
+        <button class="card" id="k2kBtn" disabled>
+          <img src="cards/k2k.jpg" alt="Night ride past city towers, headlight on, a shredded tyre ahead">
+          <span class="big"><strong>NUMB AND NUMBER</strong><span class="line">Srinagar to Kanyakumari. One life, against the clock.</span><span class="go" id="k2kGo">Loading</span><span class="best" data-best="nx_tailbone_best" data-unit="km"></span></span>
+        </button>
+        <a class="card" data-leg="pune" href="?leg=pune"><img src="cards/pune.jpg" alt=""><strong>Pune plateau</strong><span class="foot"><span class="what">A fort and a temple</span><span class="best" data-best="nx_pune_best"></span></span></a>
+        <a class="card" data-leg="ghats" href="?leg=ghats"><img src="cards/ghats.jpg" alt=""><strong>Into the ghats</strong><span class="foot"><span class="what">Cliffs and waterfalls</span><span class="best" data-best="nx_ghats_trials_best"></span></span></a>
+        <a class="card" data-leg="valley" href="?leg=valley"><img src="cards/valley.jpg" alt=""><strong>Mulshi valley</strong><span class="foot"><span class="what">The broken bridge</span><span class="best" data-best="nx_valley_best"></span></span></a>
+        <a class="card" data-leg="kaas" href="?leg=kaas"><img src="cards/kaas.jpg" alt=""><strong>Kaas plateau</strong><span class="foot"><span class="what">Flowers, turbines</span><span class="best" data-best="nx_kaas_best"></span></span></a>
+        <a class="card" data-leg="creeks" href="?leg=creeks"><img src="cards/creeks.jpg" alt=""><strong>Creeks &amp; backwaters</strong><span class="foot"><span class="what">Palms and open sea</span><span class="best" data-best="nx_creeks_best"></span></span></a>
+        <a class="card" data-leg="full" href="?leg=full"><img src="cards/full.jpg" alt=""><strong>Pune to Kaas</strong><span class="foot"><span class="what">Four rides, no stops</span><span class="best" data-best="nx_full_best"></span></span></a>
+      </main>
+      <div id="credits">Motorcycle based on <a href="https://sketchfab.com/3d-models/nx500-64c0d16390394f848e82af0c5f0ce81b" target="_blank" rel="noopener">“Nx500” by Hiamproyou1</a>, CC BY 4.0</div>
+      <section id="ready"><img alt=""><h2></h2><div class="bar"><p></p><span id="startLoading">Loading</span><button id="startBtn">Start</button><a id="allRides" href="?">All rides</a></div></section>
     </div>
+    <script>
+      // runs before the game loads: fill in personal bests, and if a ride was picked show its picture at once
+      (() => {
+        const leg = new URLSearchParams(location.search).get('leg') || location.hash.slice(1), card = leg && leg !== 'k2k' && document.querySelector('.card[data-leg="' + leg.replace(/[^a-z]/g, '') + '"]');
+        for (const el of document.querySelectorAll('[data-best]')) {
+          let v = 0; try { v = parseFloat(localStorage.getItem(el.dataset.best)) || 0; } catch { /* storage blocked */ }
+          if (v) el.textContent = el.dataset.unit ? 'best ' + Math.floor(v).toLocaleString('en-IN') + ' km' : 'best ' + (v < 60 ? v.toFixed(1) + 's' : Math.floor(v / 60) + ':' + (v % 60).toFixed(1).padStart(4, '0'));
+        }
+        if (!card) return;
+        const r = document.getElementById('ready');
+        r.querySelector('img').src = card.querySelector('img').src; r.querySelector('h2').textContent = card.querySelector('strong').textContent;
+        r.querySelector('p').textContent = card.querySelector('.what').textContent + '. W gas, Space jump.';
+        if (matchMedia('(pointer: coarse)').matches) r.querySelector('p').textContent = card.querySelector('.what').textContent + '. Turn your phone sideways.';
+        document.body.classList.add('picked');
+      })();
+    </script>
     <div class="hud" id="time">0:00.0</div>
     <div class="hud" id="dist"></div>
     <div class="hud" id="speed">0 km/h</div>

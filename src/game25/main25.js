@@ -27,18 +27,16 @@ const TRIALS = CURRENT_LEG.rules === 'trials';
 const K2K = CURRENT_LEG_ID === 'k2k';
 if (K2K) document.body.classList.add('k2k');
 let seed = todaySeed();
-document.querySelectorAll('#legPicker .legBtn').forEach((el) => {
+document.querySelectorAll('.card[data-leg]').forEach((el) => {
   const params = new URLSearchParams(location.search);
   params.set('leg', el.dataset.leg);
   el.href = `?${params.toString()}`;   // preserves e.g. ?touch=1 across leg switches
-  el.classList.toggle('active', el.dataset.leg === CURRENT_LEG_ID);
 });
 // back to the Start screen's leg picker (drops ?leg so it re-renders that choice, keeps
 // everything else e.g. ?touch=1) — a full reload, since the scene is only ever built once
 function goToLegSelect() {
   const params = new URLSearchParams(location.search);
   params.delete('leg');
-  params.delete('auto');   // don't carry the Full Run shortcut's auto-start flag back to the picker
   const qs = params.toString();
   location.href = qs ? `?${qs}` : location.pathname;
 }
@@ -948,21 +946,16 @@ function frame(dt) {
   scene.render();
   keepStill();
 }
-// gate the opening state behind the Start screen instead of auto-arming on load: reveal the
-// buttons now that everything above is ready, and defer resetMission() to a click (or the
-// Full Run shortcut's auto-start below)
+// everything above is ready: swap "Loading" for the button that starts the ride
 const startScreen = document.getElementById('startScreen');
 const startLoadingEl = document.getElementById('startLoading');
 const startBtn = document.getElementById('startBtn');
-const fullRunBtn = document.getElementById('fullRunBtn');
-const modeDividerEl = document.getElementById('modeDivider');
-if (startLoadingEl) startLoadingEl.style.display = 'none';
-if (startBtn) startBtn.style.display = K2K ? 'none' : 'inline-block';
 const k2kBtn = document.getElementById('k2kBtn');
-if (k2kBtn) k2kBtn.disabled = false;
-k2kBtn?.addEventListener('click', () => { if (K2K) beginRace(); else goToLegSelect(); });
-if (modeDividerEl) modeDividerEl.style.display = 'flex';
-if (fullRunBtn) fullRunBtn.style.display = 'inline-block';
+startLoadingEl.style.display = 'none';
+if (!K2K) { startBtn.style.display = 'block'; startBtn.focus({ preventScroll: true }); }
+k2kBtn.disabled = false; document.getElementById('k2kGo').textContent = 'Ride';
+k2kBtn.addEventListener('click', () => beginRace());
+document.getElementById('allRides').addEventListener('click', (e) => { e.preventDefault(); goToLegSelect(); });
 function beginRace() {
   if (startScreen) startScreen.style.display = 'none';
   document.body.classList.add('riding');
@@ -972,18 +965,6 @@ function beginRace() {
   engine.runRenderLoop(() => frame(Math.min(engine.getDeltaTime() / 1000, 0.05)));
 }
 startBtn?.addEventListener('click', beginRace, { once: true });
-// Full Run is a direct-start shortcut from ANY leg's start screen: if this page is already
-// the Full Run (arrived via the shortcut below, or a direct ?leg=full link), clicking it
-// starts immediately, same as START; otherwise it reloads onto ?leg=full&auto=1, and the
-// auto=1 flag below fires beginRace() the instant that reloaded page is ready — no second click
-fullRunBtn?.addEventListener('click', () => {
-  if (CURRENT_LEG_ID === 'full') { beginRace(); return; }
-  const params = new URLSearchParams(location.search);
-  params.set('leg', 'full');
-  params.set('auto', '1');
-  location.href = `?${params.toString()}`;
-}, { once: true });
-if (CURRENT_LEG_ID === 'full' && new URLSearchParams(location.search).get('auto') === '1') beginRace();
 window.addEventListener('resize', () => engine.resize());
 
 // ---------- speed lines ----------
