@@ -76,7 +76,6 @@ export class Geo {
 
   mesh(name, scene, material) {
     if (!this.p.length) return null;
-    if (this.warp) for (let i = 2; i < this.p.length; i += 3) this.p[i] = this.warp(this.p[i]);
     const m = new Mesh(name, scene), vd = new VertexData();
     vd.positions = new Float32Array(this.p); vd.normals = new Float32Array(this.n); vd.colors = new Float32Array(this.c);
     const n = this.p.length / 3, idx = new Uint32Array(n);
