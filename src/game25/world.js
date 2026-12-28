@@ -6,6 +6,7 @@
 import {
   Color3, Vector3, MeshBuilder, StandardMaterial, TransformNode, DynamicTexture, Texture,
 } from '@babylonjs/core';
+import { ROCK_Z0 } from './k2k.js';
 import { computeLevel } from './level.js';
 import { Geo, mulberry32, noise, fbm, ss, lerp, clamp01 } from './geo.js';
 
@@ -724,7 +725,18 @@ function* levelSteps(scene, shadows, leg, made, { mobile = false, apron = APRON_
   for (const o of obstacles) {
     const g = propsAt(o.x), T = at(o.x).tint, y = profile(o.x), { w, h } = o;
     const stones = (n, sx, sz, r0) => { for (let i = 0; i < n; i++) { const r = r0 * (0.4 + rng() * 0.8), x = o.x + (rng() - 0.5) * sx, z = (rng() - 0.5) * sz; g.blob(x, profile(x) + r * 0.35, z, r * 1.2, r * 0.8, r, grey(0.24 + rng() * 0.2, T), 0.28); } };
-    if (o.kind === 'pothole') {
+    if (o.kind === 'breaker') {              // a strip of tar somebody laid across the road: no paint, no sign
+      const n = 8, sec = (z) => Array.from({ length: n + 1 }, (_, i) => { const u = i / n * 2 - 1, x = o.x + u * w / 2; return [x, profile(x) + 0.015 + h * (1 - u * u) * (Math.abs(z) > 2.5 ? 0.45 : 1), z]; });
+      const Z = [-2.68, -2.45, -1, 0.4, 1.7, 2.45, 2.68], R = Z.map(sec);
+      for (let j = 0; j < Z.length - 1; j++) for (let i = 0; i < n; i++) g.quad(R[j][i], R[j][i + 1], R[j + 1][i + 1], R[j + 1][i], grey((i < 2 || i > 5 ? 0.17 : 0.25) + rng() * 0.03, T));
+      stones(5, w * 2.2, 4.6, 0.06);
+    } else if (o.kind === 'rockfall') {      // it waits on the slope above; chips on the road show it has happened before
+      const rg = new Geo(rng); rg.blob(0, 0, 0, 0.5, 0.44, 0.52, grey(0.17, T), 0.16);
+      const kid = []; for (let i = 0; i < 4; i++) { const cg = new Geo(rng); cg.blob(0, 0, 0, 0.15, 0.13, 0.15, grey(0.22, T), 0.25); kid.push(cg); }
+      o.mesh = rg.mesh('rock', scene, landMat); o.bits = kid.map((c, i) => ({ m: c.mesh('chip', scene, landMat), dx: (rng() - 0.5) * 2.2, dz: 1.2 + i * 0.7, ph: rng() * 6 }));
+      for (const m of [o.mesh, ...o.bits.map((b) => b.m)]) { m.unfreezeWorldMatrix(); m.doNotSyncBoundingInfo = false; m.position.set(o.x, land(o.x, ROCK_Z0) + 0.3, ROCK_Z0); shadows.addShadowCaster(m); }
+      stones(6, 3, 4.5, 0.06);
+    } else if (o.kind === 'pothole') {
       const z = (rng() - 0.5) * 0.4, rz = 0.85 + rng() * 0.4;
       splat(g, o.x, z, w * 0.66, rz * 1.32, 0.36, T, 0.026); splat(g, o.x, z, w * 0.5, rz, 0.07, T, 0.034);
       if (rng() < 0.5) splat(g, o.x + w * 0.05, z + 0.1, w * 0.27, rz * 0.5, 0.5, T, 0.04);          // rainwater

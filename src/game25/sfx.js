@@ -44,6 +44,8 @@ export function createSfx(audioEngine) {
     },
     hop() { hiss('bandpass', 500, 1300, 0.15, 0.4); tone(120, 190, 0.12, 0.25); },
     land(impact) { const k = Math.min(1, impact / 9); tone(115, 38, 0.16 + 0.1 * k, 0.25 + 0.45 * k); hiss('lowpass', 900, 180, 0.12, 0.16 + 0.22 * k); },
+    hump(fast) { if (fast) { tone(90, 34, 0.2, 0.6); hiss('lowpass', 1400, 200, 0.16, 0.4); } else { tone(80, 50, 0.1, 0.22); tone(72, 44, 0.1, 0.18, { at: 0.09 }); } },
+    rocks() { for (let i = 0; i < 9; i++) { const at = i * 0.17 + Math.random() * 0.08; tone(150 + Math.random() * 120, 60, 0.07, 0.10 + 0.02 * i, { at }); hiss('bandpass', 700 + Math.random() * 500, 300, 0.07, 0.12 + 0.02 * i, at); } },
     crash() { tone(95, 26, 0.6, 0.8); hiss('lowpass', 5200, 240, 0.38, 0.5); hiss('highpass', 4200, 7600, 0.5, 0.15, 0.02); glass(34, 0.75, 0.085); },
     body() { tone(80, 34, 0.25, 0.4); hiss('highpass', 3000, 6000, 0.25, 0.12); glass(18, 0.4, 0.06, 1400); },
     respawn() { hiss('bandpass', 400, 3800, 0.18, 0.6, 0, 1.2); tone(330, 495, 0.12, 0.10); },

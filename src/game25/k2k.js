@@ -1,7 +1,7 @@
 // NUMB AND NUMBER: the length of India against the clock, on one life. The bike rolls along by
 // itself; hold the gas to make up time, hop what the road throws at you.
 // The road is generated from the date, so everybody rides the same one each day.
-import { mulberry32 } from './geo.js';
+import { mulberry32, noise } from './geo.js';
 
 // approximate road distances from Srinagar along the NH 44 corridor, scaled to the ~3,600 km that
 // riders report for the real trip
@@ -27,7 +27,7 @@ const ramp = (km, a, b, full = 2600) => a + (b - a) * Math.min(1, km / full);
 export const V_ROLL = 15, V_SLOW = 9, vMaxFor = (km) => ramp(km, 29, 34);      // m/s: hands off, braking, flat out
 // each city resets the pressure: seconds allowed for the stretch to the next one
 export const START_BONUS = 4, BANK = 6;
-export const paceFor = (km) => ramp(km, 21, 24.2);
+export const paceFor = (km) => ramp(km, 20.6, 23.3);
 export const timeFor = (kmA, kmB) => (kmB - kmA) * M_PER_KM / paceFor(kmA);
 export const cityAfter = (km) => CITIES.find((c) => c.km > km + 0.01) || CITIES[CITIES.length - 1];
 // 24 hours from 06:00 to 06:00
@@ -43,13 +43,32 @@ export const K_HOP = 4.5;
 export const earlyFor = (km, v) => v * ramp(km, 0.5, 0.28);
 const FOUND = { himalaya: ['boulder', 'rubble', 'pothole', 'branch'], punjab: ['pothole', 'tyre', 'branch'], city: ['pothole', 'pothole', 'tyre'], chambal: ['boulder', 'pothole', 'rubble'], satpura: ['branch', 'pothole', 'boulder'], telangana: ['boulder', 'pothole', 'tyre'], tamil: ['pothole', 'branch', 'tyre'], cape: ['pothole', 'boulder', 'branch'] };
 const SIZE = { pothole: [1.2, 2.6, 0.1, 0.1], boulder: [1.0, 1.5, 0.52, 0.64], rubble: [1.6, 2.8, 0.42, 0.6], branch: [0.5, 0.9, 0.4, 0.55], tyre: [0.7, 1.2, 0.3, 0.42] };
+// Unmarked speed breakers, where people live beside the road: fine at rolling speed. Faster, the first one
+// throws you, and being thrown twice in a row ends the ride. A long, well-timed hop clears a set of three.
+export const HUMP = { v: 18, up: 2.6, keep: 0.78, gap: 8, w: 1.3, h: 0.17 };
+const BREAKERS = { punjab: 0.3, city: 0.3, chambal: 0.22, telangana: 0.22, tamil: 0.32, cape: 0.25 };
+// Shooting stones: a rock comes down the slope and crosses the road at about the moment you get there.
+// Jump it, or brake and let it go by. It starts where the hillside above the road is steep.
+const ROCKS = { himalaya: 0.75, satpura: 0.22 };
+export const ROCK_Z0 = -10.5, ROCK_Z1 = 9, ROCK_SEE = 1.9;
+export function rollRock(o, bike, dt) {
+  if (!o.vz) {
+    const d = o.x - bike.x, v = Math.max(12, bike.grounded ? bike.v : bike.vx);
+    if (d <= 0 || d > v * ROCK_SEE) return false;
+    o.vz = -ROCK_Z0 / (d / v + o.jit); return true;
+  }
+  if (o.z < ROCK_Z1) { const k = o.z > 4 ? Math.max(0.15, 1 - (o.z - 4) / 5.5) : 1; o.z = Math.min(ROCK_Z1, o.z + o.vz * k * dt); o.spin += o.vz * k * dt / 0.42; }
+  return false;
+}
+export const resetRock = (o) => { o.vz = 0; o.z = ROCK_Z0; o.spin = 0; };
+const steep = (x) => noise(x * 0.028 + 5) > 0.54;          // matches the cuttings in world.js
 const SURF = { himalaya: ['wet_tarmac', 'broken'], punjab: ['tarmac', 'gravel'], city: ['tarmac', 'tarmac'], chambal: ['broken', 'gravel'], satpura: ['wet_tarmac', 'gravel'], telangana: ['tarmac', 'broken'], tamil: ['tarmac', 'gravel'], cape: ['tarmac', 'sand'] };
 
 // x0, y0: where the previous stage ended
 export function makeStage(i, seed, x0 = -180, y0 = 0) {
   const st = STAGES[i], rng = mulberry32((seed * 31 + i * 7919) >>> 0), total = Math.round((st.km1 - st.km0) * M_PER_KM);
   const segs = i ? [{ type: 'biome', id: STAGES[i - 1].biome }] : [{ type: 'biome', id: st.biome }];
-  let len = 0, surf = SURF[i ? STAGES[i - 1].biome : st.biome][0], sinceKick = 2, y = y0;
+  let len = 0, surf = SURF[i ? STAGES[i - 1].biome : st.biome][0], sinceKick = 2, y = y0, met = i !== 1;      // Punjab always opens with a single speed breaker, to learn on
   const add = (s) => { segs.push({ surface: surf, ...s }); len += s.len || 0; y += (s.rise || 0) - (s.drop || 0); };
   add({ type: 'flat', len: i ? 34 : 70 });
   if (i) { segs.push({ type: 'biome', id: st.biome }); surf = SURF[st.biome][0]; }
@@ -62,6 +81,16 @@ export function makeStage(i, seed, x0 = -180, y0 = 0) {
       const L = Math.max(36, rest), k = Math.min(4.5, L * L * 0.0011) * (0.6 + rng() * 0.4), up = y > 9 ? false : y < -9 ? true : rng() < 0.5;
       add(up ? { type: 'climb', len: L, rise: k } : { type: 'descent', len: L, drop: k }); add({ type: 'flat', len: 8 });
     } else add({ type: 'flat', len: rest });
+    // speed breakers come alone, with room to see them, brake, and recover
+    const px = x0 + len;
+    if (BREAKERS[st.biome] && (rng() < BREAKERS[st.biome] || (!met && len > 60))) {
+      add({ type: 'flat', len: 14 }); const n = met && km > 480 && rng() < 0.3 + 0.35 * hard ? 3 : 1; met = true;
+      for (let k = 0; k < n; k++) { if (k) add({ type: 'flat', len: HUMP.gap }); add({ type: 'obstacle', kind: 'breaker', w: HUMP.w, h: HUMP.h }); }
+      add({ type: 'flat', len: 34 }); sinceKick++; continue;
+    }
+    if (ROCKS[st.biome] && km > 45 && len > 60 && (st.biome === 'satpura' || steep(px + 8)) && rng() < ROCKS[st.biome]) {
+      add({ type: 'flat', len: 8 }); add({ type: 'obstacle', kind: 'rockfall', w: 0.9, h: 0.62, jit: -0.1 + rng() * 0.22 }); add({ type: 'flat', len: 26 }); sinceKick++; continue;
+    }
     const thing = () => {
       const kind = FOUND[st.biome][Math.floor(rng() * FOUND[st.biome].length)], [w0, w1, h0, h1] = SIZE[kind], big = 0.25 + 0.75 * hard;
       add({ type: 'obstacle', kind, w: w0 + (w1 - w0) * rng() * big, h: h0 + (h1 - h0) * rng() * big });

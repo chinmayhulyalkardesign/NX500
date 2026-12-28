@@ -272,7 +272,7 @@ export function computeLevel(leg) {
     const surf = s.surface || 'tarmac';
     if (s.type === 'biome') { biomes.push({ x0: x, id: s.id }); continue; }
     if (s.type === 'checkpoint') { checkpoints.push({ x, bonus: s.bonus ?? 10 }); continue; }
-    if (s.type === 'obstacle') { obstacles.push({ x, kind: s.kind, w: s.w, h: s.h }); continue; }
+    if (s.type === 'obstacle') { obstacles.push({ x, kind: s.kind, w: s.w, h: s.h, ...(s.kind === 'rockfall' ? { jit: s.jit, z: -10.5, spin: 0 } : {}) }); continue; }
     if (s.type === 'finish') { finishX = x; continue; }
     if (s.type === 'flat') { for (let i = 0; i < n; i++) emit(baseY, surf); }
     else if (s.type === 'rollers') { const a = s.amp ?? 0.7; for (let i = 0; i < n; i++) emit(baseY + a * Math.sin(i * DX * 0.5), surf); }

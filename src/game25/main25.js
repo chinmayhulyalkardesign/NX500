@@ -12,7 +12,7 @@ import { createDebris, sampleShape } from './debris.js';
 import { createRiderRig } from './riderRig.js';
 import { splitWheel } from './wheels.js';
 import { createSfx } from './sfx.js';
-import { LEG_K2K, STAGES, CITIES, TOTAL_KM, NAME, makeStage, daylightAt, earlyFor, todaySeed, K_HOP, V_ROLL, V_SLOW, vMaxFor, START_BONUS, BANK, timeFor, cityAfter } from './k2k.js';
+import { LEG_K2K, STAGES, CITIES, TOTAL_KM, NAME, makeStage, daylightAt, earlyFor, todaySeed, K_HOP, HUMP, rollRock, resetRock, V_ROLL, V_SLOW, vMaxFor, START_BONUS, BANK, timeFor, cityAfter } from './k2k.js';
 import { createK2KUI } from './k2kui.js';
 
 // ---------- leg selection ----------
@@ -268,6 +268,7 @@ const trials = TRIALS ? createTrials(live, bike, {
     susp.v -= Math.min(3.4, impact * 0.42); rig.impact(Math.min(1.2, impact / 7));
     if (air > 0.32) { sfx.land(impact); dust.manualEmitCount = Math.round(18 + impact * 7); }
   },
+  hump(fast) { sfx.hump(fast); susp.v -= fast ? 2.6 : 1.1; if (fast) { shake = Math.max(shake, 0.12); dust.manualEmitCount = 14; } },
   crash(reason) {
     crashes++; deadT = 0; shake = 0.35;
     const vx = bike.grounded ? bike.v * Math.cos(bike.pitch) : bike.vx, vy = bike.grounded ? bike.v * Math.sin(bike.pitch) : bike.vy;
@@ -756,7 +757,7 @@ let stars = null, headlight = null, beam = null, lens = null;
 const nightFloor = () => 0.24 + 0.76 * K.d;
 const kui = K2K ? createK2KUI({ onAgain: () => startK2K(), onMenu: () => goToLegSelect() }) : null;
 const store = { get: (k) => { try { return parseFloat(localStorage.getItem(k)) || 0; } catch { return 0; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* private browsing: just don't remember */ } } };
-const nextHazard = (x) => { let b = null; for (const o of roadThings) if (o.x > x && (!b || o.x < b.x)) b = { x: o.x }; for (const w of roadWater) if (w.type === 'gap' && w.x0 > x && (!b || w.x0 < b.x)) b = { x: w.x0, gap: true }; return b; };
+const nextHazard = (x) => { let b = null; for (const o of roadThings) if (o.x > x && (!b || o.x < b.x)) b = { x: o.x, kind: o.kind }; for (const w of roadWater) if (w.type === 'gap' && w.x0 > x && (!b || w.x0 < b.x)) b = { x: w.x0, gap: true }; return b; };
 if (K2K) {
   trials.mode.hop = K_HOP; trials.mode.help = Infinity;
   headlight = new SpotLight('headlight', new Vector3(0, 0, 0), new Vector3(1, -0.16, 0), 1.7, 22, scene);
@@ -825,10 +826,10 @@ function placeK2K(v) {
   Object.assign(K.camY, { y: bike.y, v: 0 }); Object.assign(K.camA, { y: bike.y, v: 0 });
 }
 function startK2K() {
-  goHome();
+  goHome(); for (const o of roadThings) if (o.kind === 'rockfall') resetRock(o);
   debris.clear(); for (const w of loose) { w.live = false; w.m.setEnabled(false); }
   K.best = store.get('nx_tailbone_best'); const key = `nx_tailbone_tries_${seed}`; K.tries = store.get(key) + 1; store.set(key, K.tries);
-  K.taught = K.best > 250 ? 9 : 0; K.seen = null; K.km = 0; K.on = true; K.still = null; K.won = 0; K.late = 0; K.next = CITIES[1]; K.left = START_BONUS + timeFor(0, CITIES[1].km); ended = finished = resultShown = false;
+  K.taught = K.best > 250 ? 9 : 0; K.seen = null; K.slow = store.get('nx_slow_told'); K.bump = null; K.km = 0; K.on = true; K.still = null; K.won = 0; K.late = 0; K.next = CITIES[1]; K.left = START_BONUS + timeFor(0, CITIES[1].km); ended = finished = resultShown = false;
   placeK2K(V_ROLL); raceState = 'racing';
   for (const el of [hud.time, hud.speed, hud.state, hud.dist, hintEl]) if (el) el.style.display = 'none';
   bigCount.style.display = 'none'; throttlePrompt.style.opacity = '0'; blackout.style.opacity = '0';
@@ -847,6 +848,18 @@ function keepStill() {
   if (!K2K || K.still || !((bike.dead && deadT >= 0.62) || K.late > 0.5 || K.won)) return;
   const c = document.createElement('canvas'); c.width = canvas.width; c.height = canvas.height; c.getContext('2d').drawImage(canvas, 0, 0); K.still = c;
 }
+const breakerIn = (d) => roadThings.some((o) => o.kind === 'breaker' && o.x > bike.x && o.x < bike.x + d);
+// stones on their way down: the slope, the bounce over the parapet, and where they come to rest
+function rollRocks(dt) {
+  for (const o of roadThings) {
+    if (o.kind !== 'rockfall' || Math.abs(o.x - bike.x) > 90) continue;
+    if (rollRock(o, bike, dt)) sfx.rocks();
+    const land = on(o.x), rest = (z) => { const e = Math.min(1, Math.max(0, (Math.abs(z) - 2.4) / 1.4)); return land.profile(o.x) * (1 - e) + land.groundAt(o.x, Math.sign(z) * Math.max(3.3, Math.abs(z))) * e; };
+    const moving = o.vz && o.z < 8.9 ? 1 : 0, hop = moving * 1.0 * Math.abs(Math.sin(o.z * Math.PI / 3.3)) * Math.max(0, 1 - Math.max(0, o.z - 3) / 6);
+    o.mesh.position.set(o.x, rest(o.z) + 0.36 + hop, o.z); o.mesh.rotation.x = o.spin;
+    for (const b of o.bits) { const z = Math.min(7 + b.dz, o.z + (o.vz ? b.dz : b.dz * 0.4)); b.m.position.set(o.x + b.dx, rest(z) + 0.1 + (moving ? 0.6 * Math.abs(Math.sin(z * 1.7 + b.ph)) : 0), z); b.m.rotation.x = o.spin * 2.4 + b.ph; }
+  }
+}
 function updateK2K(dt, wdt) {
   if (!K.on) return;
   const riding = !bike.dead && !K.late && !K.won;
@@ -856,9 +869,10 @@ function updateK2K(dt, wdt) {
   K.km = Math.min(TOTAL_KM, st.km0 + Math.min(1, Math.max(0, (bike.x - L.startX) / (L.finishX - L.startX))) * (st.km1 - st.km0));
   // hands off it rolls along; W makes up time, S buys time to think
   const m = trials.mode;
-  if (K.late) { m.cruise = 0.01; m.rate = 1.5; } else if (input.brake) { m.cruise = V_SLOW; m.rate = 2.2; } else if (input.throttle) { m.cruise = vMaxFor(K.km); m.rate = 0.75; } else { m.cruise = V_ROLL; m.rate = 0.7; }
+  if (K.late) { m.cruise = 0.01; m.rate = 1.5; } else if (input.brake) { m.cruise = V_SLOW; m.rate = 2.2; } else if (input.throttle) { m.cruise = vMaxFor(K.km); m.rate = 0.75; } else { m.cruise = V_ROLL; m.rate = breakerIn(45) ? 1.6 : 0.7; }     // hands off near a speed breaker, the rider covers the brake
   m.early = earlyFor(K.km, bike.v);
   if (K.taught < 4) { const h = nextHazard(bike.x); if (K.seen && (!h || h.x !== K.seen)) K.taught++; K.seen = h ? h.x : null; }
+  if (K.slow < 3) { const b = roadThings.find((o) => o.kind === 'breaker' && o.x > bike.x - 1 && o.x < bike.x + 45); if (K.bump && b?.x !== K.bump) { K.slow++; store.set('nx_slow_told', K.slow); } K.bump = b?.x || null; }
   if (riding) {
     K.left -= wdt;
     if (K.km >= K.next.km) {
@@ -867,6 +881,7 @@ function updateK2K(dt, wdt) {
       else { const from = K.next.km; K.next = cityAfter(from); K.left = Math.min(BANK, Math.max(0, K.left)) + timeFor(from, K.next.km); }
     } else if (K.left <= 0) { K.left = 0; K.late = 0.001; }
   }
+  rollRocks(wdt);
   lightK2K();
   kui.update(K.km, K.best, K.d < 0.55, K.left, K.next);
   if (bike.dead) { if (deadT > 1.75 && K.still) endK2K(false); return; }
@@ -939,7 +954,12 @@ function frame(dt) {
   if (!K2K) for (const gp of L.waterZones) if (gp.type === 'gap' && bike.x > gp.x0 - (TRIALS ? TUNE.EARLY : 9) && bike.x < gp.x0 + 1 && bike.grounded) nearGap = true;
   if (K2K && racing && K.taught < 4) {            // the first few hazards of a first ride say when
     const h = nextHazard(bike.x), d = h ? h.x - bike.x : 99;
-    nearGap = bike.grounded && !bike.dead && d > 2 && d < bike.v * (h.gap ? 0.5 : 0.48);
+    nearGap = bike.grounded && !bike.dead && d > 2 && d < bike.v * (h.gap ? 0.5 : 0.48) && h.kind !== 'breaker';
+  }
+  if (K2K && racing) {                            // the first few speed breakers say slow down
+    const slowDown = K.slow < 3 && K.bump && bike.v > HUMP.v && !bike.dead && K.bump - bike.x < bike.v * 1.35;
+    if (slowDown) nearGap = true;
+    jumpPrompt.textContent = slowDown ? (MOBILE ? '▼ LET GO OF GAS ▼' : '▼ S TO SLOW ▼') : MOBILE ? '▲ JUMP ▲' : '▲ SPACE ▲';
   }
   jumpPrompt.style.opacity = (racing && nearGap) ? '1' : '0';
   // pulsating "W" throttle prompt: flashes through the whole post-GO creep until the player takes off
