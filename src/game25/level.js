@@ -262,7 +262,7 @@ function smooth(t) { return t * t * (3 - 2 * t); }
 export function computeLevel(leg) {
   const startX = leg.x0 ?? -180;       // a stage of a longer road starts where the last one ended
   const heights = [], surfAt = [];
-  const waterZones = [], checkpoints = [], obstacles = [], marks = { palms: [], boats: [], bridges: [] };
+  const waterZones = [], checkpoints = [], obstacles = [], patches = [], marks = { palms: [], boats: [], bridges: [] };
   const biomes = [];
   let x = startX, baseY = leg.y0 ?? 0, finishX = null;
   const emit = (y, surf) => { heights.push(y); surfAt.push(surf); x += DX; };
@@ -274,6 +274,7 @@ export function computeLevel(leg) {
     if (s.type === 'checkpoint') { checkpoints.push({ x, bonus: s.bonus ?? 10 }); continue; }
     if (s.type === 'obstacle') { obstacles.push({ x, kind: s.kind, w: s.w, h: s.h, ...(s.kind === 'rockfall' ? { jit: s.jit, z: -10.5, spin: 0 } : {}) }); continue; }
     if (s.type === 'finish') { finishX = x; continue; }
+    if (s.weather) patches.push({ kind: s.weather, x0: x, x1: x + n * DX });
     if (s.type === 'flat') { for (let i = 0; i < n; i++) emit(baseY, surf); }
     else if (s.type === 'rollers') { const a = s.amp ?? 0.7; for (let i = 0; i < n; i++) emit(baseY + a * Math.sin(i * DX * 0.5), surf); }
     else if (s.type === 'climb') { const r = s.rise; for (let i = 0; i < n; i++) emit(baseY + r * smooth(i / n), surf); baseY += r; }
@@ -318,5 +319,5 @@ export function computeLevel(leg) {
 
   if (!biomes.length) biomes.push({ x0: startX, id: leg.id });
 
-  return { biomes, startX, finishX, profile, slopeAt, surfaceAt, waterAt, waterZones, checkpoints, obstacles, marks, surfNameAt };
+  return { biomes, startX, finishX, profile, slopeAt, surfaceAt, waterAt, waterZones, checkpoints, obstacles, patches, marks, surfNameAt };
 }

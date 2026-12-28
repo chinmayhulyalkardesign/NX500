@@ -1,7 +1,7 @@
 // Ride rules for legs with `rules: 'trials'`: hold the gas, enjoy the road, hop the washouts.
 // The bike levels itself in the air, so the only way to crash is to miss a gap.
 // Pure simulation (no rendering, no sound) so it can be tested by scripted riders.
-import { HUMP } from './k2k.js';
+import { HUMP, PATCH_IN, patchAt } from './k2k.js';
 const G = 12;
 export const TUNE = {
   HOP: 3.6,            // m/s added by Space
@@ -19,7 +19,7 @@ export function createTrials(L, bike, on) {
   const profile = (x) => L.profile(x), surfaceAt = (x) => L.surfaceAt(x), waterAt = (x) => L.waterAt(x);
   const mode = { hop: TUNE.HOP, early: TUNE.EARLY, help: TUNE.HELP, cruise: 0, rate: 1 };   // cruise > 0: the bike heads for this speed by itself
   const misses = new Map();
-  const fresh = () => ({ dead: false, airT: 0, airTotal: 0, landing: null, hopped: false, queued: false, again: 0, thrown: 0 });
+  const fresh = () => ({ dead: false, airT: 0, airTotal: 0, landing: null, hopped: false, queued: false, again: 0, thrown: 0, tip: null, tipT: 0 });
   Object.assign(bike, fresh());
 
   const back = (x) => (profile(x) - profile(x - 0.5)) / 0.5;
@@ -50,6 +50,14 @@ export function createTrials(L, bike, on) {
   function step(dt, input, jump) {
     if (bike.dead) return;
     bike.thrown = Math.max(0, bike.thrown - dt);
+    // weather: jumping is the mistake
+    const sky = L.patches ? patchAt(L.patches, bike.x) : null;
+    if (sky && bike.x < sky.x0 + PATCH_IN) { jump = false; bike.again = 0; }
+    if (bike.tip) {
+      bike.tipT += dt;
+      if (bike.grounded && bike.tip === 'snow' && bike.tipT > 0.5) { crash('SLIPPED'); return; }
+      jump = false; bike.again = 0;
+    } else if (sky && bike.grounded && (jump || bike.again > 0)) { bike.tip = sky.kind; bike.tipT = 0; }
     const surf = surfaceAt(bike.x), wz = waterAt(bike.x);
     if (hitObstacle()) { crash('SHATTERED'); return; }
     if (bike.grounded) {
@@ -115,6 +123,8 @@ export function createTrials(L, bike, on) {
     const ang = Math.atan(ahead(bike.x)), impact = Math.max(0, bike.vx * Math.sin(ang) - bike.vy * Math.cos(ang));
     bike.y = gy; bike.grounded = true; bike.landing = null; bike.queued = false;
     bike.v = Math.max(0, bike.vx * Math.cos(ang) + bike.vy * Math.sin(ang));
+    if (bike.tip === 'wind') { crash('BLOWN OVER'); return; }
+    if (bike.tip) { bike.tipT = 0; on.slip?.(); }
     on.land(impact, bike.airT);
   }
   return { mode, step, reset, restart, crash, respawnX };

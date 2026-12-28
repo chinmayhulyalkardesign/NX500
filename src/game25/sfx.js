@@ -17,6 +17,7 @@ export function createSfx(audioEngine) {
     s.connect(f).connect(g).connect(world); s.start(); return { s, f, g };
   };
   const L = { road: loop(noise, 'lowpass', 260, 0.4), wet: loop(noise, 'highpass', 3600, 0.3), stones: loop(crackle, 'bandpass', 1500, 0.5), wind: loop(noise, 'bandpass', 520, 0.7) };
+  const W = loop(noise, 'bandpass', 420, 1.1);
   const MIX = { tarmac: [0.30, 0, 0], wet_tarmac: [0.22, 0.075, 0], gravel: [0.24, 0.01, 0.6], broken: [0.34, 0, 0.5], sand: [0.2, 0.05, 0.05], mud: [0.34, 0.02, 0.04], wood: [0.45, 0, 0.15], water: [0.2, 0.14, 0] };
   const ease = (p, v, t = 0.05) => p.setTargetAtTime(v, ctx.currentTime, t);
 
@@ -44,6 +45,9 @@ export function createSfx(audioEngine) {
     },
     hop() { hiss('bandpass', 500, 1300, 0.15, 0.4); tone(120, 190, 0.12, 0.25); },
     land(impact) { const k = Math.min(1, impact / 9); tone(115, 38, 0.16 + 0.1 * k, 0.25 + 0.45 * k); hiss('lowpass', 900, 180, 0.12, 0.16 + 0.22 * k); },
+    // wind that comes in gusts; snow only hushes the road
+    weather(wind, snow) { ease(W.g.gain, 0.34 * wind + 0.03 * snow, 0.2); ease(W.f.frequency, 300 + 620 * wind, 0.25); },
+    slip() { hiss('highpass', 2600, 700, 0.5, 0.35); tone(70, 40, 0.3, 0.2); },
     hump(fast) { if (fast) { tone(90, 34, 0.2, 0.6); hiss('lowpass', 1400, 200, 0.16, 0.4); } else { tone(80, 50, 0.1, 0.22); tone(72, 44, 0.1, 0.18, { at: 0.09 }); } },
     rocks() { for (let i = 0; i < 9; i++) { const at = i * 0.17 + Math.random() * 0.08; tone(150 + Math.random() * 120, 60, 0.07, 0.10 + 0.02 * i, { at }); hiss('bandpass', 700 + Math.random() * 500, 300, 0.07, 0.12 + 0.02 * i, at); } },
     crash() { tone(95, 26, 0.6, 0.8); hiss('lowpass', 5200, 240, 0.38, 0.5); hiss('highpass', 4200, 7600, 0.5, 0.15, 0.02); glass(34, 0.75, 0.085); },

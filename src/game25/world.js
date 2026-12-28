@@ -88,7 +88,7 @@ export function* buildLevelSteps(scene, shadows, leg, opts) {
 function* levelSteps(scene, shadows, leg, made, { mobile = false, apron = APRON_FULL, seed = 2025, joinL = false, joinR = false, cities = null, clean = false, last = false } = {}) {
   const APRON = apron;
   const L = computeLevel(leg);
-  const { startX, finishX, profile, surfNameAt, waterZones, checkpoints, obstacles, marks, biomes } = L;
+  const { startX, finishX, profile, surfNameAt, waterZones, checkpoints, obstacles, patches, marks, biomes } = L;
   const rng = mulberry32(seed);
   const X0 = startX - (joinL ? 0 : APRON), X1 = finishX + (joinR ? 0 : APRON);
   const detail = mobile ? 0.55 : 1;
@@ -291,6 +291,8 @@ function* levelSteps(scene, shadows, leg, made, { mobile = false, apron = APRON_
     for (const s of [-1, 1]) g.quad([x, ya, e(x, s)], [b, yb, e(b, s)], [b, yb - 0.5, e(b, s) + s * 0.22], [x, ya - 0.5, e(x, s) + s * 0.22], grey(v * 0.72, T), [x, ya - 0.2, 0]);
     if (name !== next && next !== 'wood') continue;
     const i = Math.round((x - X0) * 2);
+    if (patches.some((p) => p.kind === 'snow' && x > p.x0 - 1 && x < p.x1 + 1)) continue;      // no paint shows through snow
+    if (obstacles.some((o) => o.kind === 'breaker' && Math.abs(o.x - x - 0.25) < 1.1)) continue;   // the tar covers the paint
     if (name === 'tarmac' || name === 'wet_tarmac') {
       for (const s of [-1, 1]) decal(g, x, b, s * 2.42, s * 2.3, 0.97, T);
       if (i % 12 < 6) decal(g, x, b, -0.07, 0.07, 0.97, T);
@@ -720,16 +722,37 @@ function* levelSteps(scene, shadows, leg, made, { mobile = false, apron = APRON_
     }
   }
 
+  // ---------- weather ----------
+  for (const p of patches) {
+    if (p.kind === 'snow') {                 // lying across the road, thin at both ends, with the ruts of whoever went before
+      const depth = (x) => ss(x, p.x0 - 7, p.x0 + 3) * (1 - ss(x, p.x1 - 3, p.x1 + 7));
+      for (let x = p.x0 - 7; x < p.x1 + 7; x += 1) {
+        const g = chunk(x).road, T = at(x).tint, Z = [-3.05, -1.9, -1.25, -0.85, 0.5, 0.95, 1.8, 3.05];
+        const pt = (q, z, j) => { const d = depth(q), rut = j === 2 || j === 3 || j === 4 || j === 5; const zz = Math.abs(z) > 3 ? z * (0.25 + 0.75 * d) + (noise(q * 0.5, z) - 0.5) * 0.5 : z * (0.4 + 0.6 * d); return [q, profile(q) + 0.012 + d * (rut ? 0.018 : 0.035 + 0.05 * noise(q * 0.4, z + 9)), zz]; };
+        for (let j = 0; j < Z.length - 1; j++) g.quad(pt(x, Z[j], j), pt(x + 1, Z[j], j), pt(x + 1, Z[j + 1], j + 1), pt(x, Z[j + 1], j + 1), g.jit(grey(j === 2 || j === 4 ? 0.8 : 0.99, T), 0.015));
+        if (x % 2 < 1 && depth(x) > 0.7) for (const s of [-1, 1]) if (rng() < 0.6) { const z = s * (3.1 + rng() * 0.5); propsAt(x).blob(x, profile(x) + 0.08, z, 0.8 + rng() * 0.6, 0.22 + rng() * 0.2, 0.5, grey(1, T), 0.2); }
+      }
+    } else {                                 // tall kans grass, bent over by the gusts: you see the wind before it reaches you
+      p.reeds = [];
+      for (let x = p.x0 - 26; x < p.x1 + 4; x += (mobile ? 5.5 : 3.6) + rng() * 2) {
+        const g = new Geo(rng), T = at(x).tint, n = 9;
+        for (let i = 0; i < n; i++) { const h = 1.3 + rng() * 0.9, u = rng() - 0.5, ox = u * 0.5, oz = (rng() - 0.5) * 0.5, f = u * 0.5, a = [ox, -0.1, oz], b = [ox + f * 0.4 - 0.08, h * 0.55, oz], c = [ox + f - 0.34, h * 0.86, oz], d = [ox + f - 0.72, h, oz]; const lf = grey(at(x).leaf * 0.7, T); g.beam(a, b, 0.05, 0.035, lf, 3); g.beam(b, c, 0.035, 0.12, grey(at(x).leaf * 1.1, T), 4); g.beam(c, d, 0.12, 0.02, grey(at(x).leaf * 1.25, T), 4); }
+        for (let i = 0; i < 7; i++) { const u = rng() - 0.5, h = 0.5 + rng() * 0.5; g.beam([u * 0.6, -0.1, 0], [u * 1.5 - 0.15, h, (rng() - 0.5) * 0.6], 0.07, 0.01, grey(at(x).leaf * 0.6, T), 3); }
+        const m = g.mesh('reeds', scene, landMat); m.unfreezeWorldMatrix(); m.doNotSyncBoundingInfo = false;
+        const z = -(4.0 + rng() * 1.8); m.position.set(x, land(x, z), z); shadows.addShadowCaster(m); p.reeds.push(m);
+      }
+    }
+  }
   // ---------- things in the road ----------
   // what Indian highways really leave lying about. Dark against the road, never red.
   for (const o of obstacles) {
     const g = propsAt(o.x), T = at(o.x).tint, y = profile(o.x), { w, h } = o;
     const stones = (n, sx, sz, r0) => { for (let i = 0; i < n; i++) { const r = r0 * (0.4 + rng() * 0.8), x = o.x + (rng() - 0.5) * sx, z = (rng() - 0.5) * sz; g.blob(x, profile(x) + r * 0.35, z, r * 1.2, r * 0.8, r, grey(0.24 + rng() * 0.2, T), 0.28); } };
-    if (o.kind === 'breaker') {              // a strip of tar somebody laid across the road: no paint, no sign
+    if (o.kind === 'breaker') {              // the road's own tar, humped: no paint, no sign, only its shape and the missing lines give it away
+      const nm = surfAt(o.x), tar = clean && nm === 'wet_tarmac' ? 0.55 : ROAD[nm];
       const n = 8, sec = (z) => Array.from({ length: n + 1 }, (_, i) => { const u = i / n * 2 - 1, x = o.x + u * w / 2; return [x, profile(x) + 0.015 + h * (1 - u * u) * (Math.abs(z) > 2.5 ? 0.45 : 1), z]; });
       const Z = [-2.68, -2.45, -1, 0.4, 1.7, 2.45, 2.68], R = Z.map(sec);
-      for (let j = 0; j < Z.length - 1; j++) for (let i = 0; i < n; i++) g.quad(R[j][i], R[j][i + 1], R[j + 1][i + 1], R[j + 1][i], grey((i < 2 || i > 5 ? 0.17 : 0.25) + rng() * 0.03, T));
-      stones(5, w * 2.2, 4.6, 0.06);
+      for (let j = 0; j < Z.length - 1; j++) for (let i = 0; i < n; i++) g.quad(R[j][i], R[j][i + 1], R[j + 1][i + 1], R[j + 1][i], grey(tar * (i < 1 ? 0.86 : i < 4 ? 0.93 : i < 7 ? 1.03 : 0.9), T));
     } else if (o.kind === 'rockfall') {      // it waits on the slope above; chips on the road show it has happened before
       const rg = new Geo(rng); rg.blob(0, 0, 0, 0.5, 0.44, 0.52, grey(0.17, T), 0.16);
       const kid = []; for (let i = 0; i < 4; i++) { const cg = new Geo(rng); cg.blob(0, 0, 0, 0.15, 0.13, 0.15, grey(0.22, T), 0.25); kid.push(cg); }
@@ -806,10 +829,11 @@ function* levelSteps(scene, shadows, leg, made, { mobile = false, apron = APRON_
   const startLamps = joinL ? [] : [-1, 0, 1].map((i) => solid('lamp', 0.36, 0.36, 0.95, startX, profile(startX) + 4.4, i * 1.7, lampOffMat));
 
   // ---------- per-frame life ----------
-  let time = 0;
-  const update = (dt, focusX) => {
+  let time = 0, windNow = 0;
+  const update = (dt, focusX, wind = 0) => {
+    windNow += (wind - windNow) * Math.min(1, dt * 1.5);
     time += dt;
-    for (const h of spin) h.rotation.z -= dt * 0.7;
+    for (const h of spin) h.rotation.z -= dt * (0.7 + 3.2 * windNow);
     if (waterfallTexture) waterfallTexture.vOffset = (waterfallTexture.vOffset + dt * 0.55) % 1;
     for (const p of spray) { const k = 1 + 0.12 * Math.sin(time * 0.9 + p.ph); p.m.scaling.set(k, k, 1); p.m.position.x = p.x + Math.sin(time * 0.5 + p.ph) * 0.35; p.m.position.y = p.y + Math.sin(time * 0.7 + p.ph * 2) * 0.2; }
     glint.uOffset = (glint.uOffset + dt * 0.014) % 1;

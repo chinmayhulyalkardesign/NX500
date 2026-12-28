@@ -47,7 +47,8 @@ export function createK2KUI({ onAgain, onMenu }) {
   });
 
   // the picture: the frame in which the bike burst, with how far it got
-  function poster(still, km, won, late) {
+  const HOW = { 'BLOWN OVER': ['Blown over', 'was blown over'], SLIPPED: ['Slipped on snow', 'slipped on snow'], THROWN: ['Thrown by a speed breaker', 'was thrown by a speed breaker'] };
+  function poster(still, km, won, late, how) {
     const c = document.createElement('canvas'); c.width = 1080; c.height = 1350;
     const x = c.getContext('2d'), s = Math.max(1080 / still.width, 1350 / still.height), w = still.width * s, h = still.height * s;
     // keep the wreck in frame: the bike rides left of centre in landscape
@@ -58,7 +59,7 @@ export function createK2KUI({ onAgain, onMenu }) {
     x.fillStyle = PAPER; x.textBaseline = 'alphabetic';
     { const t0 = x.createLinearGradient(0, 0, 0, 190); t0.addColorStop(0, 'rgba(10,10,11,0.75)'); t0.addColorStop(1, 'rgba(10,10,11,0)'); x.fillStyle = t0; x.fillRect(0, 0, 1080, 190); x.fillStyle = PAPER; x.font = '700 54px monospace'; x.fillText(NAME, 60, 96); }
     x.font = '700 190px monospace'; const t = nf(km); x.fillText(t, 60, 1110); const tw = x.measureText(t).width; x.font = '700 60px monospace'; x.fillText('km', 60 + tw + 24, 1110);
-    x.font = '40px monospace'; x.fillText(won ? 'Kashmir to Kanyakumari. Sunrise.' : `${late ? 'Out of time' : 'Shattered'} near ${placeAt(km).name}, ${clockAt(km)}`, 62, 1180);
+    x.font = '40px monospace'; x.fillText(won ? 'Kashmir to Kanyakumari. Sunrise.' : `${late ? 'Out of time' : how} near ${placeAt(km).name}, ${clockAt(km)}`, 62, 1180);
     x.fillStyle = PAPER; x.fillRect(62, 1236, 956, 4); x.fillStyle = RED; x.save(); x.translate(62 + 956 * Math.min(1, km / TOTAL_KM), 1238); x.rotate(Math.PI / 4); x.fillRect(-14, -14, 28, 28); x.restore();
     x.fillStyle = PAPER; x.font = '28px monospace'; x.fillText('Srinagar', 62, 1296); x.textAlign = 'right'; x.fillText('Kanyakumari', 1018, 1296);
     return c.toDataURL('image/jpeg', 0.88);
@@ -79,10 +80,11 @@ export function createK2KUI({ onAgain, onMenu }) {
       pass.innerHTML = `${name}<br><span>${nf(km)} km, ${spare.toFixed(1)}s to spare</span>`; pass.classList.add('on');
       clearTimeout(passT); passT = setTimeout(() => pass.classList.remove('on'), 2200);
     },
-    end(still, { km, best, isBest, won, late, tries }) {
+    end(still, { km, best, isBest, won, late, why, tries }) {
+      const [how, did] = HOW[why] || ['Shattered', 'shattered'];
       const place = placeAt(km).name, date = new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
-      shareText = won ? `${NAME}: Srinagar to Kanyakumari on one life, ${nf(TOTAL_KM)} km. ${date}` : `${NAME}: I rode ${nf(km)} km from Srinagar and ${late ? 'ran out of time' : 'shattered'} near ${place}. ${nf(TOTAL_KM - km)} km short of Kanyakumari. ${date}`;
-      end.querySelector('img').src = poster(still, km, won, late); end.querySelector('img').alt = shareText;
+      shareText = won ? `${NAME}: Srinagar to Kanyakumari on one life, ${nf(TOTAL_KM)} km. ${date}` : `${NAME}: I rode ${nf(km)} km from Srinagar and ${late ? 'ran out of time' : did} near ${place}. ${nf(TOTAL_KM - km)} km short of Kanyakumari. ${date}`;
+      end.querySelector('img').src = poster(still, km, won, late, how); end.querySelector('img').alt = shareText;
       end.querySelector('p').textContent = won ? 'You ran out of India.' : isBest ? `Your furthest yet. ${nf(TOTAL_KM - km)} km short of Kanyakumari.` : `${nf(best - km)} km short of your best, ${nf(best)} km.`;
       end.querySelector('.copy').textContent = 'COPY SCORE';
       end.querySelector('.hint').textContent = `Ride ${tries} today. Everyone gets the same road until midnight. Press and hold the picture to save it.`;

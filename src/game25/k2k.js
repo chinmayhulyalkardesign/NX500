@@ -61,6 +61,22 @@ export function rollRock(o, bike, dt) {
   return false;
 }
 export const resetRock = (o) => { o.vz = 0; o.z = ROCK_Z0; o.spin = 0; };
+// Weather: stretches with nothing to dodge, where the only mistake is to jump. The bike slows by itself.
+// In wind a jump is caught by the gust; on snow the wheels go from under you when you land.
+// km: roughly where on the route it is found. Winter: snow on the climb to Banihal, wind off the plains, wind
+// at the wind farms of Anantapur, and in the gap before Kanyakumari.
+const WEATHER = { 0: [['snow', 58, 84]], 1: [['wind', 395, 80]], 3: [['wind', 1035, 90]], 7: [['wind', 2560, 90]], 11: [['wind', 3380, 85], ['wind', 3465, 85]] };
+export const PATCH_IN = 6;                    // metres into a patch where a late tap is forgiven
+export const gustAt = (x) => { const s = 0.5 + 0.5 * Math.sin(x * 0.21) * Math.cos(x * 0.083 + 1); return 0.35 + 0.65 * s; };
+// [speed the bike heads for, how fast it gets there]
+export function weatherPace(p, x, gas, brake) {
+  if (brake) return [7, 2.2];
+  if (p.kind === 'snow') return [gas ? 12.5 : 10, 1.8];
+  return [(gas ? 16 : 12.5) - 4.5 * gustAt(x), 1.9];
+}
+export const patchAt = (list, x) => list.find((p) => x >= p.x0 && x < p.x1) || null;
+// the countdown runs slower in weather, because so does everything else
+export const PATCH_CLOCK = 0.58;
 const steep = (x) => noise(x * 0.028 + 5) > 0.54;          // matches the cuttings in world.js
 const SURF = { himalaya: ['wet_tarmac', 'broken'], punjab: ['tarmac', 'gravel'], city: ['tarmac', 'tarmac'], chambal: ['broken', 'gravel'], satpura: ['wet_tarmac', 'gravel'], telangana: ['tarmac', 'broken'], tamil: ['tarmac', 'gravel'], cape: ['tarmac', 'sand'] };
 
@@ -68,12 +84,16 @@ const SURF = { himalaya: ['wet_tarmac', 'broken'], punjab: ['tarmac', 'gravel'],
 export function makeStage(i, seed, x0 = -180, y0 = 0) {
   const st = STAGES[i], rng = mulberry32((seed * 31 + i * 7919) >>> 0), total = Math.round((st.km1 - st.km0) * M_PER_KM);
   const segs = i ? [{ type: 'biome', id: STAGES[i - 1].biome }] : [{ type: 'biome', id: st.biome }];
-  let len = 0, surf = SURF[i ? STAGES[i - 1].biome : st.biome][0], sinceKick = 2, y = y0, met = i !== 1;      // Punjab always opens with a single speed breaker, to learn on
+  let len = 0, surf = SURF[i ? STAGES[i - 1].biome : st.biome][0], sinceKick = 2, y = y0, sky = [...(WEATHER[i] || [])], met = i !== 1;      // Punjab always opens with a single speed breaker, to learn on
   const add = (s) => { segs.push({ surface: surf, ...s }); len += s.len || 0; y += (s.rise || 0) - (s.drop || 0); };
   add({ type: 'flat', len: i ? 34 : 70 });
   if (i) { segs.push({ type: 'biome', id: st.biome }); surf = SURF[st.biome][0]; }
   while (len < total - 74) {
     const km = st.km0 + len / M_PER_KM, hard = Math.min(1, km / 2600);
+    if (sky.length && km >= sky[0][1] && len < total - 74 - sky[0][2] - 40) {
+      const [kind, , L] = sky.shift(), was = surf; surf = SURF[st.biome][0];
+      add({ type: 'flat', len: 22 }); add({ type: 'flat', len: L, weather: kind }); add({ type: 'flat', len: 26 }); surf = was; continue;
+    }
     if (rng() < 0.25) surf = SURF[st.biome][rng() < 0.6 ? 0 : 1];
     // open road: long at first, shrinking. Hills stay gentle enough to keep the wheels down flat out.
     const rest = Math.round((15 + rng() * 38) * (1 - 0.4 * hard)) + 6;

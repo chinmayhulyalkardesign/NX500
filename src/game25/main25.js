@@ -12,7 +12,7 @@ import { createDebris, sampleShape } from './debris.js';
 import { createRiderRig } from './riderRig.js';
 import { splitWheel } from './wheels.js';
 import { createSfx } from './sfx.js';
-import { LEG_K2K, STAGES, CITIES, TOTAL_KM, NAME, makeStage, daylightAt, earlyFor, todaySeed, K_HOP, HUMP, rollRock, resetRock, V_ROLL, V_SLOW, vMaxFor, START_BONUS, BANK, timeFor, cityAfter } from './k2k.js';
+import { LEG_K2K, STAGES, CITIES, TOTAL_KM, NAME, makeStage, daylightAt, earlyFor, todaySeed, K_HOP, HUMP, gustAt, weatherPace, patchAt, PATCH_CLOCK, rollRock, resetRock, V_ROLL, V_SLOW, vMaxFor, START_BONUS, BANK, timeFor, cityAfter } from './k2k.js';
 import { createK2KUI } from './k2kui.js';
 
 // ---------- leg selection ----------
@@ -122,10 +122,10 @@ let L = buildLevel(scene, shadows, K2K ? stage0 : CURRENT_LEG, K2K ? stageOpts(0
 let prevL = null, nextL = null;
 const on = (x) => (nextL && x >= L.finishX ? nextL : prevL && x < L.startX ? prevL : L);
 const profile = (x) => on(x).profile(x), slopeAt = (x) => on(x).slopeAt(x), surfaceAt = (x) => on(x).surfaceAt(x), waterAt = (x) => on(x).waterAt(x);
-let roadWater = L.waterZones, roadThings = L.obstacles;
-const chain = () => { const all = [prevL, L, nextL].filter(Boolean); roadWater = all.flatMap((l) => l.waterZones); roadThings = all.flatMap((l) => l.obstacles); };
+let roadWater = L.waterZones, roadThings = L.obstacles, roadSky = L.patches || [];
+const chain = () => { const all = [prevL, L, nextL].filter(Boolean); roadWater = all.flatMap((l) => l.waterZones); roadThings = all.flatMap((l) => l.obstacles); roadSky = all.flatMap((l) => l.patches || []); };
 const startX = L.startX;
-const live = { profile, surfaceAt, waterAt, get waterZones() { return roadWater; }, get obstacles() { return roadThings; } };
+const live = { profile, surfaceAt, waterAt, get waterZones() { return roadWater; }, get obstacles() { return roadThings; }, get patches() { return roadSky; } };
 
 // ---------- bike model ----------
 const bikeMats = {
@@ -269,7 +269,9 @@ const trials = TRIALS ? createTrials(live, bike, {
     if (air > 0.32) { sfx.land(impact); dust.manualEmitCount = Math.round(18 + impact * 7); }
   },
   hump(fast) { sfx.hump(fast); susp.v -= fast ? 2.6 : 1.1; if (fast) { shake = Math.max(shake, 0.12); dust.manualEmitCount = 14; } },
+  slip() { sfx.slip(); },
   crash(reason) {
+    if (K2K) K.why = reason;
     crashes++; deadT = 0; shake = 0.35;
     const vx = bike.grounded ? bike.v * Math.cos(bike.pitch) : bike.vx, vy = bike.grounded ? bike.v * Math.sin(bike.pitch) : bike.vy;
     const a = bike.pitch, place = poseMatrix(bike.x, bike.y + 0.02, a);
@@ -443,7 +445,7 @@ function creepBike(dt) {
 // regardless of how many fixed physics steps a given render frame consumed.
 function syncModel(x, y, pitch, bump, wheel) {
   model.position.set(x, y + 0.02 + bump, 0);
-  model.rotationQuaternion = Quaternion.RotationYawPitchRoll(0, 0, pitch);
+  model.rotationQuaternion = Quaternion.RotationYawPitchRoll(0, K2K ? K.roll : 0, pitch);
   if (wheelF) wheelF.rotation.z = wheel;
   if (wheelR) wheelR.rotation.z = wheel;
 }
@@ -829,7 +831,7 @@ function startK2K() {
   goHome(); for (const o of roadThings) if (o.kind === 'rockfall') resetRock(o);
   debris.clear(); for (const w of loose) { w.live = false; w.m.setEnabled(false); }
   K.best = store.get('nx_tailbone_best'); const key = `nx_tailbone_tries_${seed}`; K.tries = store.get(key) + 1; store.set(key, K.tries);
-  K.taught = K.best > 250 ? 9 : 0; K.seen = null; K.slow = store.get('nx_slow_told'); K.bump = null; K.km = 0; K.on = true; K.still = null; K.won = 0; K.late = 0; K.next = CITIES[1]; K.left = START_BONUS + timeFor(0, CITIES[1].km); ended = finished = resultShown = false;
+  K.taught = K.best > 250 ? 9 : 0; K.seen = null; K.slow = store.get('nx_slow_told'); K.bump = null; K.calm = store.get('nx_calm_told'); K.inSky = null; K.why = ''; K.sky = 0; K.roll = 0; K.wind = 0; K.km = 0; K.on = true; K.still = null; K.won = 0; K.late = 0; K.next = CITIES[1]; K.left = START_BONUS + timeFor(0, CITIES[1].km); ended = finished = resultShown = false;
   placeK2K(V_ROLL); raceState = 'racing';
   for (const el of [hud.time, hud.speed, hud.state, hud.dist, hintEl]) if (el) el.style.display = 'none';
   bigCount.style.display = 'none'; throttlePrompt.style.opacity = '0'; blackout.style.opacity = '0';
@@ -841,7 +843,7 @@ function startK2K() {
 function endK2K(won, late = false) {
   const isBest = K.km > K.best; if (isBest) store.set('nx_tailbone_best', K.km.toFixed(1));
   K.on = false; raceState = 'over';
-  kui.end(K.still, { km: K.km, best: K.best, isBest, won, late, tries: K.tries });
+  kui.end(K.still, { km: K.km, best: K.best, isBest, won, late, why: K.why, tries: K.tries });
 }
 // keep the frame that will go on the picture; must run straight after a render
 function keepStill() {
@@ -860,6 +862,57 @@ function rollRocks(dt) {
     for (const b of o.bits) { const z = Math.min(7 + b.dz, o.z + (o.vz ? b.dz : b.dz * 0.4)); b.m.position.set(o.x + b.dx, rest(z) + 0.1 + (moving ? 0.6 * Math.abs(Math.sin(z * 1.7 + b.ph)) : 0), z); b.m.rotation.x = o.spin * 2.4 + b.ph; }
   }
 }
+// ---------- weather ----------
+// everything here belongs to the world and to the bike; the camera and the music never notice
+const flakes = K2K ? new ParticleSystem('flakes', MOBILE ? 620 : 1700, scene) : null, blown = [];
+if (K2K) {
+  flakes.particleTexture = dotTex('flakeTex'); flakes.emitter = new Vector3(0, 0, 0);
+  flakes.minSize = 0.1; flakes.maxSize = 0.28; flakes.minLifeTime = 2.2; flakes.maxLifeTime = 3.4; flakes.updateSpeed = 1 / 60;
+  flakes.direction1 = new Vector3(-2.4, -3.6, -0.6); flakes.direction2 = new Vector3(-0.6, -2.4, 0.6); flakes.minEmitPower = 1; flakes.maxEmitPower = 1.2;
+  flakes.color1 = new Color4(1, 1, 1, 1); flakes.color2 = new Color4(0.97, 0.98, 1, 0.9); flakes.colorDead = new Color4(1, 1, 1, 0.7);
+  flakes.blendMode = ParticleSystem.BLENDMODE_STANDARD; flakes.emitRate = 0; flakes.start();
+  // dust drawn out into streaks, and leaves torn off along the way
+  const t = new DynamicTexture('streakTex', { width: 128, height: 8 }, scene, false), c = t.getContext(), g = c.createLinearGradient(0, 0, 128, 0);
+  g.addColorStop(0, 'rgba(255,255,255,0.95)'); g.addColorStop(0.25, 'rgba(255,255,255,0.6)'); g.addColorStop(1, 'rgba(255,255,255,0)'); c.fillStyle = g; c.fillRect(0, 0, 128, 8); t.update(); t.hasAlpha = true;
+  const sm = new StandardMaterial('streak', scene); sm.diffuseTexture = t; sm.useAlphaFromDiffuseTexture = true; sm.disableLighting = true; sm.backFaceCulling = false; sm.disableDepthWrite = true; sm.specularColor = Color3.Black();
+  const lm = new StandardMaterial('blownLeaf', scene); lm.disableLighting = true; lm.backFaceCulling = false; lm.specularColor = Color3.Black();
+  for (let i = 0; i < (MOBILE ? 26 : 46); i++) {
+    const leaf = i % 3 === 0, m = leaf ? MeshBuilder.CreateDisc('leaf', { radius: 0.1, tessellation: 3, sideOrientation: 2 }, scene) : MeshBuilder.CreatePlane('streak', { width: 2.2 + Math.random() * 3.4, height: 0.035 + Math.random() * 0.045, sideOrientation: 2 }, scene);
+    m.material = leaf ? lm : sm; m.isPickable = false; m.setEnabled(false);
+    blown.push({ m, leaf, dx: Math.random() * 60, y: 0.15 + Math.random() ** 1.6 * (leaf ? 2.6 : 4.2), z: -8 + Math.random() * 11, v: 15 + Math.random() * 11, ph: Math.random() * 6 });
+  }
+  blown.mats = [sm, lm];
+}
+function weather(dt) {
+  let snow = 0, wind = 0, sky = null;
+  for (const p of roadSky) {
+    const a = Math.min(1, Math.max(0, (bike.x - p.x0 + 38) / 26)) * Math.min(1, Math.max(0, (p.x1 + 14 - bike.x) / 14));
+    if (p.kind === 'snow') snow = Math.max(snow, a); else wind = Math.max(wind, a);
+    if (a > 0) sky = p;
+    if (p.reeds && Math.abs(bike.x - p.x0 - 40) < 130) for (const m of p.reeds) m.rotation.z = 0.04 + 0.55 * gustAt(m.position.x * 0.6 + K.sky * 9) + 0.09 * Math.sin(K.sky * 17 + m.position.x);
+  }
+  K.sky += dt;
+  const gy = roadLine(renderX), up = engine.getRenderWidth() < engine.getRenderHeight(), hd = 0.35 + 0.65 * K.d;
+  flakes.emitRate = snow * (MOBILE ? 210 : 560); flakes.emitter.copyFromFloats(renderX, gy, 0);
+  flakes.minEmitBox.set(up ? -8 : -16, 1, -16); flakes.maxEmitBox.set(up ? 40 : 34, 13, up ? 8 : 6);
+  const g = wind * gustAt(bike.x);
+  for (const b of blown) {
+    const on = wind > 0.02; if (b.m.isEnabled() !== on) b.m.setEnabled(on); if (!on) continue;
+    b.x = (b.x ?? renderX + b.dx) - b.v * (0.35 + 0.65 * gustAt(bike.x)) * dt;
+    const back = up ? 8 : 18; if (b.x < renderX - back || b.x > renderX + 70) { b.x = renderX + 38 + Math.random() * 14; b.z = -8 + Math.random() * 11; }
+    b.m.position.set(b.x, roadLine(b.x) + b.y + (b.leaf ? 0.35 * Math.sin(K.sky * 7 + b.ph) : 0), b.z);
+    if (b.leaf) b.m.rotation.set(K.sky * 9 + b.ph, K.sky * 6, b.ph); else b.m.rotation.y = up ? -0.5 : 0;
+  }
+  if (wind > 0.02) { const c = K.d > 0.5 ? 0.3 : 0.75 * hd + 0.15; blown.mats[0].emissiveColor.set(c, c, c); blown.mats[0].alpha = 0.75 * Math.min(1, g * 1.5); const q = K.d > 0.5 ? 0.2 : 0.5; blown.mats[1].emissiveColor.set(q, q, q); blown.mats[1].alpha = Math.min(1, wind * 2); }
+  // the bike: shoved about by the wind, thrown right over if it left the ground
+  const inWind = sky?.kind === 'wind' && bike.x > sky.x0 ? 1 : 0, t = K.sky;
+  let roll = inWind * gustAt(bike.x) * (0.1 * Math.sin(t * 9.1) + 0.07 * Math.sin(t * 15.7 + 1));
+  if (sky?.kind === 'snow' && bike.x > sky.x0) roll = 0.035 * Math.sin(t * 5.3);
+  if (bike.tip === 'wind') roll = 1.25 * Math.min(1, bike.tipT / 0.7) ** 1.6;
+  if (bike.tip === 'snow') roll = bike.grounded ? 1.3 * Math.min(1, bike.tipT / 0.42) ** 1.3 : 0.12 * Math.sin(t * 14);
+  K.roll += (roll - K.roll) * (1 - Math.exp(-dt * 16));
+  sfx.weather(g, snow); K.wind = g;
+}
 function updateK2K(dt, wdt) {
   if (!K.on) return;
   const riding = !bike.dead && !K.late && !K.won;
@@ -870,18 +923,20 @@ function updateK2K(dt, wdt) {
   // hands off it rolls along; W makes up time, S buys time to think
   const m = trials.mode;
   if (K.late) { m.cruise = 0.01; m.rate = 1.5; } else if (input.brake) { m.cruise = V_SLOW; m.rate = 2.2; } else if (input.throttle) { m.cruise = vMaxFor(K.km); m.rate = 0.75; } else { m.cruise = V_ROLL; m.rate = breakerIn(45) ? 1.6 : 0.7; }     // hands off near a speed breaker, the rider covers the brake
+  const sky = !K.late && patchAt(roadSky, bike.x);
+  if (sky) { [m.cruise, m.rate] = weatherPace(sky, bike.x, input.throttle, input.brake); if (bike.tip && bike.grounded) { m.cruise = 3; m.rate = 1.5; } }
   m.early = earlyFor(K.km, bike.v);
   if (K.taught < 4) { const h = nextHazard(bike.x); if (K.seen && (!h || h.x !== K.seen)) K.taught++; K.seen = h ? h.x : null; }
   if (K.slow < 3) { const b = roadThings.find((o) => o.kind === 'breaker' && o.x > bike.x - 1 && o.x < bike.x + 45); if (K.bump && b?.x !== K.bump) { K.slow++; store.set('nx_slow_told', K.slow); } K.bump = b?.x || null; }
   if (riding) {
-    K.left -= wdt;
+    K.left -= wdt * (sky ? PATCH_CLOCK : 1);
     if (K.km >= K.next.km) {
       kui.passed(K.next.name, K.next.km, Math.max(0, K.left)); sfx.checkpoint();
       if (K.next.km >= TOTAL_KM) K.won = 0.001;
       else { const from = K.next.km; K.next = cityAfter(from); K.left = Math.min(BANK, Math.max(0, K.left)) + timeFor(from, K.next.km); }
     } else if (K.left <= 0) { K.left = 0; K.late = 0.001; }
   }
-  rollRocks(wdt);
+  rollRocks(wdt); weather(wdt);
   lightK2K();
   kui.update(K.km, K.best, K.d < 0.55, K.left, K.next);
   if (bike.dead) { if (deadT > 1.75 && K.still) endK2K(false); return; }
@@ -931,7 +986,7 @@ function frame(dt) {
     renderX = rX; renderY = rY;
     syncModel(rX, rY, mix('p'), mix('b'), mix('w'));
   }
-  L.update(wdt, renderX);
+  L.update(wdt, renderX, K2K ? K.wind : 0);
   if (TRIALS) {
     updateTrialsFx(dt, wdt);
     dust.updateSpeed = splash.updateSpeed = 0.02 * slow;
@@ -956,10 +1011,16 @@ function frame(dt) {
     const h = nextHazard(bike.x), d = h ? h.x - bike.x : 99;
     nearGap = bike.grounded && !bike.dead && d > 2 && d < bike.v * (h.gap ? 0.5 : 0.48) && h.kind !== 'breaker';
   }
+  let calm = false;
+  if (K2K && racing) {                            // the first few times, say what the weather wants
+    const p = roadSky.find((q) => bike.x > q.x0 - 14 && bike.x < q.x1);
+    if (p !== K.inSky) { if (K.inSky && !bike.dead) { K.calm++; store.set('nx_calm_told', K.calm); } K.inSky = p; }
+    calm = !!p && K.calm < 4 && !bike.dead && !bike.tip && bike.x < p.x0 + 30;
+  }
   if (K2K && racing) {                            // the first few speed breakers say slow down
     const slowDown = K.slow < 3 && K.bump && bike.v > HUMP.v && !bike.dead && K.bump - bike.x < bike.v * 1.35;
-    if (slowDown) nearGap = true;
-    jumpPrompt.textContent = slowDown ? (MOBILE ? '▼ LET GO OF GAS ▼' : '▼ S TO SLOW ▼') : MOBILE ? '▲ JUMP ▲' : '▲ SPACE ▲';
+    if (slowDown || calm) nearGap = true;
+    jumpPrompt.textContent = calm ? "DON'T JUMP" : slowDown ? (MOBILE ? '▼ LET GO OF GAS ▼' : '▼ S TO SLOW ▼') : MOBILE ? '▲ JUMP ▲' : '▲ SPACE ▲';
   }
   jumpPrompt.style.opacity = (racing && nearGap) ? '1' : '0';
   // pulsating "W" throttle prompt: flashes through the whole post-GO creep until the player takes off
@@ -1017,7 +1078,7 @@ document.body.appendChild(speedLines);
 window.__nx = {
   scene, camera, engine, bike, input, get L() { return L; }, k: K, advance1: () => advanceStage(), on, get road() { return { roadWater, roadThings }; },
   advance: (sec) => { const n = Math.round(sec / PHYS_DT); for (let i = 0; i < n; i++) frame(PHYS_DT); },
-  trials, slow: () => slow, stats: () => ({ crashes }),
+  sky: [flakes], trials, slow: () => slow, stats: () => ({ crashes }),
   state: () => ({ raceState, elapsed, timeLeft, bonusEarned, finished, ended, x: bike.x }),
 };
 
