@@ -12,7 +12,7 @@ import { createDebris, sampleShape } from './debris.js';
 import { createRiderRig } from './riderRig.js';
 import { splitWheel } from './wheels.js';
 import { createSfx } from './sfx.js';
-import { LEG_K2K, STAGES, CITIES, TOTAL_KM, NAME, makeStage, daylightAt, earlyFor, todaySeed, K_HOP, NUMB, numbStep, numbFelt, hopFor, V_ROLL, V_SLOW, vMaxFor, START_BONUS, BANK, timeFor, cityAfter } from './k2k.js';
+import { LEG_K2K, STAGES, CITIES, TOTAL_KM, NAME, makeStage, daylightAt, earlyFor, todaySeed, K_HOP, V_ROLL, V_SLOW, vMaxFor, START_BONUS, BANK, timeFor, cityAfter } from './k2k.js';
 import { createK2KUI } from './k2kui.js';
 
 // ---------- leg selection ----------
@@ -263,9 +263,8 @@ const AIR_SLOW = 0.68, BIG_AIR = 1.25;   // a light touch, and only on the big j
 const WRECK_T = 0.32;                    // seconds you see the bike burst before you are riding again
 const poseMatrix = (px, py, a) => (p) => { const c = Math.cos(a), s = Math.sin(a); return [px + p[0] * c - p[1] * s, py + p[0] * s + p[1] * c, p[2]]; };
 const trials = TRIALS ? createTrials(live, bike, {
-  launch(hopped) { if (hopped) sfx.hop(); if (K2K) K.offX = bike.x; },
+  launch(hopped) { if (hopped) sfx.hop(); },
   land(impact, air) {
-    if (K2K && (roadThings.some((o) => o.x > K.offX && o.x < bike.x) || roadWater.some((w) => w.x0 > K.offX && w.x0 < bike.x))) K.numb = Math.max(0, K.numb - NUMB.wake);
     susp.v -= Math.min(3.4, impact * 0.42); rig.impact(Math.min(1.2, impact / 7));
     if (air > 0.32) { sfx.land(impact); dust.manualEmitCount = Math.round(18 + impact * 7); }
   },
@@ -829,7 +828,7 @@ function startK2K() {
   goHome();
   debris.clear(); for (const w of loose) { w.live = false; w.m.setEnabled(false); }
   K.best = store.get('nx_tailbone_best'); const key = `nx_tailbone_tries_${seed}`; K.tries = store.get(key) + 1; store.set(key, K.tries);
-  K.taught = K.best > 250 ? 9 : 0; K.seen = null; K.numb = 0; K.felt = 0; K.told = 0; K.offX = 0; K.km = 0; K.on = true; K.still = null; K.won = 0; K.late = 0; K.next = CITIES[1]; K.left = START_BONUS + timeFor(0, CITIES[1].km); ended = finished = resultShown = false;
+  K.taught = K.best > 250 ? 9 : 0; K.seen = null; K.km = 0; K.on = true; K.still = null; K.won = 0; K.late = 0; K.next = CITIES[1]; K.left = START_BONUS + timeFor(0, CITIES[1].km); ended = finished = resultShown = false;
   placeK2K(V_ROLL); raceState = 'racing';
   for (const el of [hud.time, hud.speed, hud.state, hud.dist, hintEl]) if (el) el.style.display = 'none';
   bigCount.style.display = 'none'; throttlePrompt.style.opacity = '0'; blackout.style.opacity = '0';
@@ -841,7 +840,7 @@ function startK2K() {
 function endK2K(won, late = false) {
   const isBest = K.km > K.best; if (isBest) store.set('nx_tailbone_best', K.km.toFixed(1));
   K.on = false; raceState = 'over';
-  kui.end(K.still, { km: K.km, best: K.best, isBest, won, late, numb: K.numb > 0.6, tries: K.tries });
+  kui.end(K.still, { km: K.km, best: K.best, isBest, won, late, tries: K.tries });
 }
 // keep the frame that will go on the picture; must run straight after a render
 function keepStill() {
@@ -859,15 +858,6 @@ function updateK2K(dt, wdt) {
   const m = trials.mode;
   if (K.late) { m.cruise = 0.01; m.rate = 1.5; } else if (input.brake) { m.cruise = V_SLOW; m.rate = 2.2; } else if (input.throttle) { m.cruise = vMaxFor(K.km); m.rate = 0.75; } else { m.cruise = V_ROLL; m.rate = 0.7; }
   m.early = earlyFor(K.km, bike.v);
-  // too long on the gas and the rider goes numb
-  if (riding) {
-    if (bike.grounded) K.numb = numbStep(K.numb, wdt, input.throttle && !input.brake, K.km);
-    m.hop = hopFor(K.numb);
-    if (K.numb > 0.5 && !K.told) { K.told = 1; if (store.get('nx_numb_told') < 3) { store.set('nx_numb_told', store.get('nx_numb_told') + 1); kui.say(MOBILE ? 'Going numb.<br><span>Lift your right thumb for a moment.</span>' : 'Going numb.<br><span>Let go of W for a moment.</span>'); } }
-    if (K.numb < 0.2) K.told = 0;
-  }
-  K.felt += ((riding ? numbFelt(K.numb) : 0) - K.felt) * (1 - Math.exp(-dt * 7));
-  { const up = engine.getRenderWidth() < engine.getRenderHeight(); kui.numb(K.felt, up ? 0.5 : 0.46, up ? 0.56 : 0.58, K.d); }
   if (K.taught < 4) { const h = nextHazard(bike.x); if (K.seen && (!h || h.x !== K.seen)) K.taught++; K.seen = h ? h.x : null; }
   if (riding) {
     K.left -= wdt;

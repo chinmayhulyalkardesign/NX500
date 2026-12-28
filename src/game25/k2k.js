@@ -27,7 +27,7 @@ const ramp = (km, a, b, full = 2600) => a + (b - a) * Math.min(1, km / full);
 export const V_ROLL = 15, V_SLOW = 9, vMaxFor = (km) => ramp(km, 29, 34);      // m/s: hands off, braking, flat out
 // each city resets the pressure: seconds allowed for the stretch to the next one
 export const START_BONUS = 4, BANK = 6;
-export const paceFor = (km) => ramp(km, 20.4, 23.2);
+export const paceFor = (km) => ramp(km, 21, 24.2);
 export const timeFor = (kmA, kmB) => (kmB - kmA) * M_PER_KM / paceFor(kmA);
 export const cityAfter = (km) => CITIES.find((c) => c.km > km + 0.01) || CITIES[CITIES.length - 1];
 // 24 hours from 06:00 to 06:00
@@ -39,13 +39,6 @@ export function todaySeed() { const d = new Date(); return d.getFullYear() * 100
 
 const G = 12;
 export const K_HOP = 4.5;
-// Numbness: holding the gas makes the rider numb. The view closes in from the edges and the hop gets
-// weaker. A couple of seconds off the gas brings the feeling back, and so does clearing something.
-// The weakest hop still clears everything on the road, with less room for error.
-export const NUMB = { in: 7, inSouth: 5, out: 1.6, wake: 0.06, from: 0.35, hop: 0.17 };
-export const numbStep = (n, dt, gas, km) => Math.min(1, Math.max(0, n + dt * (gas ? 1 / ramp(km, NUMB.in, NUMB.inSouth) : -1 / NUMB.out)));
-export const numbFelt = (n) => { const t = Math.min(1, Math.max(0, (n - NUMB.from) / (1 - NUMB.from))); return t * t * (3 - 2 * t); };
-export const hopFor = (n) => K_HOP * (1 - NUMB.hop * numbFelt(n));
 // a tap this many seconds before a gap still counts: generous at first, strict by the south
 export const earlyFor = (km, v) => v * ramp(km, 0.5, 0.28);
 const FOUND = { himalaya: ['boulder', 'rubble', 'pothole', 'branch'], punjab: ['pothole', 'tyre', 'branch'], city: ['pothole', 'pothole', 'tyre'], chambal: ['boulder', 'pothole', 'rubble'], satpura: ['branch', 'pothole', 'boulder'], telangana: ['boulder', 'pothole', 'tyre'], tamil: ['pothole', 'branch', 'tyre'], cape: ['pothole', 'boulder', 'branch'] };

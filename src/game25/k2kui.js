@@ -11,10 +11,6 @@ export function createK2KUI({ onAgain, onMenu }) {
     #k2k { position:fixed; inset:0; z-index:6; pointer-events:none; font-family:monospace; color:${INK}; transition:color 1.2s; padding:max(14px,env(safe-area-inset-top,0px)) 20px 0; }
     #k2k, #k2kPass { text-shadow:0 0 5px rgba(240,241,243,0.95), 0 0 2px rgba(240,241,243,0.9); } #k2k.night, #k2kPass.night { text-shadow:0 0 5px rgba(12,13,15,0.95); }
     #k2k.night { color:${PAPER}; }
-    /* numbness: one still picture of fog with a clear middle, only ever scaled and faded, so it costs a phone nothing */
-    .kNumb { position:fixed; left:-75%; top:-75%; width:250%; height:250%; z-index:5; pointer-events:none; opacity:0; will-change:opacity,transform; }
-    #kNumbDay { background:radial-gradient(ellipse 50% 50% at 50% 50%, rgba(238,239,241,0) 28%, rgba(238,239,241,0.82) 48%, rgb(238,239,241) 64%); }
-    #kNumbNight { background:radial-gradient(ellipse 50% 50% at 50% 50%, rgba(5,5,7,0) 28%, rgba(5,5,7,0.86) 48%, rgb(5,5,7) 64%); }
     #k2k .row { display:flex; justify-content:space-between; align-items:flex-start; gap:16px; }
     #k2k .km { font-size:clamp(30px,6.5vmin,46px); font-weight:700; line-height:1; letter-spacing:-0.01em; font-variant-numeric:tabular-nums; }
     #k2k .km small { font-size:0.42em; letter-spacing:0.08em; margin-left:0.35em; }
@@ -40,7 +36,6 @@ export function createK2KUI({ onAgain, onMenu }) {
   const hud = el('k2k', `<div class="row"><div><div class="km"><span id="kKm">0</span><small>km</small></div><div class="sub" id="kBest"></div></div><div class="r"><div class="clock" id="kClock">0</div><div class="sub" id="kNext"></div></div></div>
     <div class="line">${CITIES.filter((c) => ['Jammu', 'Delhi', 'Nagpur', 'Hyderabad', 'Bengaluru', 'Madurai'].includes(c.name)).map((c) => `<i style="left:${c.km / TOTAL_KM * 100}%"></i>`).join('')}<u id="kMark" style="display:none"></u><b id="kDot" style="left:0"></b></div>`);
   const pass = el('k2kPass', ''), end = el('k2kEnd', `<img alt=""><div class="side"><p></p><button class="go">RIDE AGAIN</button><button class="copy">COPY SCORE</button><button class="menu">MENU</button><div class="hint"></div></div>`);
-  const fog = ['kNumbDay', 'kNumbNight'].map((id) => { const d = el(id, ''); d.className = 'kNumb'; return d; });
   hud.style.display = 'none';
   const $ = (id) => document.getElementById(id);
   let last = -1, lastT = '', passT = 0, shareText = '';
@@ -79,23 +74,16 @@ export function createK2KUI({ onAgain, onMenu }) {
       $('kBest').textContent = best ? `best ${nf(best)} km` : `${nf(TOTAL_KM - k)} km to go`;
       $('kMark').style.display = best ? '' : 'none'; if (best) $('kMark').style.left = `${best / TOTAL_KM * 100}%`;
     },
-    // felt 0..1: how far the view has closed in. cx, cy: what stays clear, as a share of the screen
-    numb(felt, cx, cy, day) {
-      const k = 1.22 - 0.64 * Math.sqrt(felt), o = Math.min(1, felt * 2.2), t = `translate(${((cx - 0.5) * innerWidth).toFixed(1)}px,${((cy - 0.5) * innerHeight).toFixed(1)}px) scale(${k.toFixed(3)})`;
-      fog.forEach((d, i) => { const a = o * (i ? 1 - day : day); d.style.opacity = a < 0.004 ? '0' : a.toFixed(3); d.style.transform = t; });
-    },
-    say(html) { pass.innerHTML = html; pass.classList.add('on'); clearTimeout(passT); passT = setTimeout(() => pass.classList.remove('on'), 2600); },
     // riding on while a small line says what just went by
     passed(name, km, spare) {
       pass.innerHTML = `${name}<br><span>${nf(km)} km, ${spare.toFixed(1)}s to spare</span>`; pass.classList.add('on');
       clearTimeout(passT); passT = setTimeout(() => pass.classList.remove('on'), 2200);
     },
-    end(still, { km, best, isBest, won, late, tries, numb }) {
+    end(still, { km, best, isBest, won, late, tries }) {
       const place = placeAt(km).name, date = new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
       shareText = won ? `${NAME}: Srinagar to Kanyakumari on one life, ${nf(TOTAL_KM)} km. ${date}` : `${NAME}: I rode ${nf(km)} km from Srinagar and ${late ? 'ran out of time' : 'shattered'} near ${place}. ${nf(TOTAL_KM - km)} km short of Kanyakumari. ${date}`;
       end.querySelector('img').src = poster(still, km, won, late); end.querySelector('img').alt = shareText;
       end.querySelector('p').textContent = won ? 'You ran out of India.' : isBest ? `Your furthest yet. ${nf(TOTAL_KM - km)} km short of Kanyakumari.` : `${nf(best - km)} km short of your best, ${nf(best)} km.`;
-      if (numb && !won && !late) end.querySelector('p').textContent = `You were numb when you crashed. Ease off the gas to get the feeling back. ${end.querySelector('p').textContent}`;
       end.querySelector('.copy').textContent = 'COPY SCORE';
       end.querySelector('.hint').textContent = `Ride ${tries} today. Everyone gets the same road until midnight. Press and hold the picture to save it.`;
       end.classList.add('on'); hud.style.display = 'none'; end.querySelector('.go').focus({ preventScroll: true });
