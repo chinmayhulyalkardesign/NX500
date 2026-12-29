@@ -7,6 +7,7 @@ import {
   Color3, Vector3, MeshBuilder, StandardMaterial, TransformNode, DynamicTexture, Texture,
 } from '@babylonjs/core';
 import { ROCK_Z0 } from './k2k.js';
+import { airOf, breathe } from './air.js';
 import { buildLayers } from './layers.js';
 import { ORDER, reliefAt, buttress, ledges, roadRelief } from './displace.js';
 import { computeLevel } from './level.js';
@@ -105,7 +106,7 @@ function* levelSteps(scene, shadows, leg, made, { mobile = false, apron = APRON_
   const lampMat = new StandardMaterial('lampGlow', scene); lampMat.disableLighting = true; lampMat.backFaceCulling = false; lampMat.specularColor = Color3.Black(); lampMat.emissiveColor = new Color3(0.3, 0.3, 0.31);
   const redMat = flat('red', RED); redMat.emissiveColor = RED.scale(0.25);
   const blackMat = flat('black', Color3.FromHexString('#17181a'));
-  const landMat = flat('land', Color3.White()); landMat.backFaceCulling = false;
+  const landMat = flat('land', Color3.White()); landMat.backFaceCulling = false; breathe(landMat);
   const glows = [];                 // unlit materials, dimmed by hand as night falls
   const unlit = (name) => {
     const m = new StandardMaterial(name, scene);
@@ -668,7 +669,7 @@ function* levelSteps(scene, shadows, leg, made, { mobile = false, apron = APRON_
   // ---------- skyline: four layers of hills sinking into haze ----------
   // light is baked into the colours, so the paper-cut layering holds at any distance
   const hazeAt = (x) => at(x).tint.map((v) => v * 0.945);
-  const skyMat = unlit('skyline'); skyMat.fogEnabled = false;
+  const skyMat = unlit('skyline'); skyMat.fogEnabled = false; breathe(skyMat, 0.5);         // the hills have some haze painted in already
   const SHAPES = {
     alp: (x, i) => { const a = 1 - Math.abs(2 * noise(x * 0.019 + i * 13.7) - 1), b = 1 - Math.abs(2 * noise(x * 0.047 + i * 5.3) - 1); return 0.24 + 0.5 * Math.pow(a, 1.3) + 0.2 * b + 0.07 * noise(x * 0.16, i); },
     mesa: (x, i) => { const n = fbm(x * 0.011 + i * 17.3); return 0.16 + 0.5 * ss(n, 0.40, 0.45) + 0.34 * ss(n, 0.55, 0.585) + 0.03 * noise(x * 0.12, i); },
@@ -874,7 +875,9 @@ function* levelSteps(scene, shadows, leg, made, { mobile = false, apron = APRON_
       b.w[0].rotation.x = flap; b.w[1].rotation.x = -flap;
     }
   };
-  const atmosphereAt = (x) => { const [a, b, t] = mixAt(x); return { fogStart: lerp(a.fog[0], b.fog[0], t), fogEnd: lerp(a.fog[1], b.fog[1], t), haze: hazeAt(x) }; };
+  // a region's air drifts in over sixty metres, not at a line
+  const airMix = (x) => { let s = 0; for (let k = -2; k <= 2; k++) s += airOf(idAt(Math.min(finishX, Math.max(startX, x + k * 15)))); return s / 5; };
+  const atmosphereAt = (x) => { const [a, b, t] = mixAt(x); return { fogStart: lerp(a.fog[0], b.fog[0], t), fogEnd: lerp(a.fog[1], b.fog[1], t), haze: hazeAt(x), air: airMix(x) }; };
 
   // 1 is day, 0 is night: everything that lights itself has to be dimmed by hand
   const setDaylight = (d) => {

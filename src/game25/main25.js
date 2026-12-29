@@ -13,6 +13,7 @@ import { createRiderRig } from './riderRig.js';
 import { splitWheel } from './wheels.js';
 import { createSfx } from './sfx.js';
 import { LEG_K2K, STAGES, CITIES, TOTAL_KM, NAME, makeStage, daylightAt, earlyFor, todaySeed, K_HOP, HUMP, gustAt, weatherPace, patchAt, PATCH_CLOCK, rollRock, resetRock, V_ROLL, V_SLOW, vMaxFor, START_BONUS, BANK, timeFor, cityAfter } from './k2k.js';
+import { air } from './air.js';
 import { createClouds } from './layers.js';
 import { createK2KUI } from './k2kui.js';
 
@@ -741,6 +742,7 @@ function updateCamera(dt) {
 }
 
 const cloudMat = new StandardMaterial('cloudMat', scene); cloudMat.disableLighting = true; cloudMat.specularColor = Color3.Black(); cloudMat.fogEnabled = false; cloudMat.backFaceCulling = false;
+let airNow = 1, airBase = L.groundLine(startX);
 const moveClouds = createClouds(scene, cloudMat, MOBILE);
 scene.onBeforeRenderObservable.add(() => {
   // move the shadow window in whole steps so shadow edges don't crawl as it travels
@@ -754,6 +756,13 @@ scene.onBeforeRenderObservable.add(() => {
   } else { sky.position.set(camera.position.x, camera.position.y + 10, camera.position.z - 640); sky.rotation.y = 0; }
   scene.fogStart = a.fogStart; scene.fogEnd = a.fogEnd; scene.fogColor.copyFromFloats(a.haze[0] * k * 0.98, a.haze[1] * k, a.haze[2] * k * (K2K ? 1.02 : 1));
   { const c = K2K ? 0.15 + 0.85 * K.d : 1; cloudMat.emissiveColor.set(c, c, c); moveClouds(Math.min(0.05, engine.getDeltaTime() / 1000), camera.position); }
+  {
+    // morning haze on a winter plain burns off by noon and gathers again at dusk
+    const hour = K2K ? (6 + K.km / TOTAL_KM * 24) % 24 : 11, burn = K2K ? 0.82 + 0.4 * Math.exp(-(((hour - 7) / 3) ** 2)) + 0.25 * Math.exp(-(((hour - 18.5) / 2) ** 2)) : 0.9;
+    airNow += (a.air * burn - airNow) * Math.min(1, engine.getDeltaTime() / 1500); const l = K2K ? 0.175 + 0.825 * K.d : 1;
+    air.density = 0.021 * airNow; airBase += (L.groundLine(renderX) - airBase) * Math.min(1, engine.getDeltaTime() / 700); air.base = airBase + 1;
+    air.r = a.haze[0] * l * 0.968; air.g = a.haze[1] * l * 0.982; air.b = a.haze[2] * l * 1.012;
+  }
   if (stars) { stars.position.copyFrom(sky.position); stars.position.addInPlace(camera.position.subtract(sky.position).scale(0.02)); stars.rotation.y = sky.rotation.y; }
 });
 
