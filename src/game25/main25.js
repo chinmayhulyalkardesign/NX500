@@ -2,7 +2,7 @@ import {
   Engine, Scene, Color3, Color4, Vector3, FreeCamera, Quaternion,
   HemisphericLight, DirectionalLight, ShadowGenerator,
   MeshBuilder, StandardMaterial, SceneLoader,
-  ParticleSystem, DynamicTexture, Sound, TransformNode, SpotLight,
+  ParticleSystem, Texture, DynamicTexture, Sound, TransformNode, SpotLight,
 } from '@babylonjs/core';
 import '@babylonjs/loaders/glTF';
 import { LEG_CREEKS, LEG_PUNE, LEG_GHATS, LEG_VALLEY, LEG_KAAS, LEG_FULL } from './level.js';
@@ -10,7 +10,6 @@ import { buildLevel, buildLevelSteps } from './world.js';
 import { createTrials, TUNE } from './trials.js';
 import { createDebris, sampleShape } from './debris.js';
 import { createRiderRig } from './riderRig.js';
-import { splitWheel } from './wheels.js';
 import { createSfx } from './sfx.js';
 import { LEG_K2K, STAGES, CITIES, TOTAL_KM, NAME, makeStage, daylightAt, earlyFor, todaySeed, K_HOP, HUMP, gustAt, weatherPace, patchAt, PATCH_CLOCK, rollRock, resetRock, V_ROLL, V_SLOW, vMaxFor, START_BONUS, BANK, timeFor, cityAfter } from './k2k.js';
 import { air } from './air.js';
@@ -49,7 +48,7 @@ const WORLD_BG = Color3.FromHexString('#edeef0');
 const BIKE_RED = Color3.FromHexString('#e12b2b');
 const BLACK = Color3.FromHexString('#17181a');
 const G = 12;
-const WHEEL_RADIUS = 0.375;
+const WHEEL_RADIUS = 0.33;
 const WASHOUT = 26;            // m/s (~94 km/h): only a reckless, jump-speed entry washes out;
                               // normal fords are a drag/momentum challenge, not a speed gate
 const STALL_SPEED = 1.2;       // m/s: crawling this slowly mid-ford means you bogged down
@@ -73,7 +72,7 @@ scene.fogColor = WORLD_BG.clone();   // distance and tint are set per place, eve
 
 const camera = new FreeCamera('cam', new Vector3(-180, 3, 10), scene);
 camera.fov = 47 * Math.PI / 180;
-camera.maxZ = 1800;
+camera.maxZ = 2600;
 
 // Light levels are balanced so sunlit ground lands just under pure white: overexposing it is
 // what used to flatten every surface into the same blank sheet.
@@ -95,8 +94,10 @@ sun.orthoLeft = -SHADOW_HALF; sun.orthoRight = SHADOW_HALF; sun.orthoBottom = -S
 sun.shadowMinZ = 1; sun.shadowMaxZ = 170;
 
 // ---------- sky: a soft gradient with a pale sun, always centred on the camera ----------
-const sky = MeshBuilder.CreatePlane('sky', { width: 3400, height: 900, sideOrientation: 2 }, scene);
+// painted across 3400 x 900; its edge colours carry on well past that, so a fast jump never looks past the end of the sky
+const sky = MeshBuilder.CreatePlane('sky', { width: 5600, height: 1500, sideOrientation: 2 }, scene);
 {
+  const uv = sky.getVerticesData('uv'); for (let i = 0; i < uv.length; i += 2) { uv[i] = 0.5 + (uv[i] - 0.5) * 5600 / 3400; uv[i + 1] = 0.5 + (uv[i + 1] - 0.5) * 1500 / 900; } sky.setVerticesData('uv', uv);
   const skyTex = new DynamicTexture('sky', { width: 1024, height: 512 }, scene, false);
   const c = skyTex.getContext();
   const grad = c.createLinearGradient(0, 0, 0, 512);
@@ -106,7 +107,7 @@ const sky = MeshBuilder.CreatePlane('sky', { width: 3400, height: 900, sideOrien
   halo.addColorStop(0, 'rgba(255,255,255,0.75)'); halo.addColorStop(1, 'rgba(255,255,255,0)');
   c.fillStyle = halo; c.fillRect(0, 0, 1024, 512);
   c.fillStyle = '#ffffff'; c.beginPath(); c.ellipse(560, 170, 7, 13.2, 0, 0, 7); c.fill();
-  skyTex.update();
+  skyTex.update(); skyTex.wrapU = skyTex.wrapV = Texture.CLAMP_ADDRESSMODE;
   const skyMat = new StandardMaterial('skyMat', scene);
   skyMat.emissiveTexture = skyTex; skyMat.disableLighting = true; skyMat.fogEnabled = false; skyMat.specularColor = Color3.Black(); skyMat.diffuseColor = Color3.Black();
   sky.material = skyMat; sky.isPickable = false; sky.applyFog = false;
@@ -133,7 +134,7 @@ const live = { profile, surfaceAt, waterAt, get waterZones() { return roadWater;
 // ---------- bike model ----------
 const bikeMats = {
   body: flatMat('bikeBody', BIKE_RED, 0.25),
-  tire: flatMat('tire', BLACK, 0.05),
+  parts: flatMat('bikeParts', Color3.White(), 0.22),     // engine, frame, exhaust, wheels: each part carries its own colour
   rider: flatMat('rider', BLACK, 0.15),
 };
 function flatMat(name, color, spec = 0) {
@@ -142,22 +143,22 @@ function flatMat(name, color, spec = 0) {
   return m;
 }
 const meshes = (await SceneLoader.ImportMeshAsync(null, '/', 'rider25.glb', scene)).meshes;
-let wheelF = null, wheelR = null, model = null, bodyMesh = null, riderMesh = null;
+let wheelF = null, wheelR = null, model = null, bodyMesh = null, chassis = null, axles = null, riderMesh = null;
 for (const m of meshes) {
   if (m.getTotalVertices && m.getTotalVertices() > 0) {
-    m.material = /wheel/i.test(m.name) ? bikeMats.tire : /rider/i.test(m.name) ? bikeMats.rider : bikeMats.body;
-    m.receiveShadows = true; shadows.addShadowCaster(m);
+    m.material = /wheel|chassis|axles/i.test(m.name) ? bikeMats.parts : /rider/i.test(m.name) ? bikeMats.rider : bikeMats.body;
+    m.receiveShadows = true; m.hasVertexAlpha = false; shadows.addShadowCaster(m);
   }
   if (/wheelF/i.test(m.name)) wheelF = m;
   if (/wheelR/i.test(m.name)) wheelR = m;
   if (/^body/i.test(m.name)) bodyMesh = m;
+  if (/^chassis/i.test(m.name)) chassis = m;
+  if (/^axles/i.test(m.name)) axles = m;          // fork legs, mudguard, brakes, swingarm: stay down with the wheels
   if (/^rider/i.test(m.name)) riderMesh = m;
   if (m.name === '__root__') model = m;
 }
-// turn only the real tyres; the fork, mudguard and swingarm stay with the frame
-const frameParts = [wheelF, wheelR];
-wheelF = splitWheel(wheelF, 'F', scene); wheelR = splitWheel(wheelR, 'R', scene);
-for (const w of [wheelF, wheelR]) { w.receiveShadows = true; shadows.addShadowCaster(w); }
+for (const w of [wheelF, wheelR]) w.rotationQuaternion = null;
+const AXLES = [wheelF, wheelR].map((w) => [w.position.x, w.position.y, 0]);
 
 // ---------- particles: dust + splash ----------
 function dotTex(name) {
@@ -269,11 +270,12 @@ const trials = TRIALS ? createTrials(live, bike, {
     const vx = bike.grounded ? bike.v * Math.cos(bike.pitch) : bike.vx, vy = bike.grounded ? bike.v * Math.sin(bike.pitch) : bike.vy;
     const a = bike.pitch, place = poseMatrix(bike.x, bike.y + 0.02, a);
     debris.burst('red', bodyPoints.map(place), [vx, Math.max(vy, 0)], 2.6, 0.18);
-    for (const m of [bodyMesh, wheelF, wheelR, ...frameParts]) m.setEnabled(false);
-    loose.forEach((w, i) => { const p = place([i ? -0.69 : 0.69, 0.375, 0]); w.m.setEnabled(true); w.live = true; w.p = [p[0], p[1] + 0.1, 0]; w.v = [vx * (0.55 + 0.35 * (1 - i)), 3 + Math.random() * 2.4, (i ? -1 : 1) * (0.6 + Math.random())]; });
+    debris.burst('black', partPoints.map(place), [vx * 0.9, Math.max(vy, 0)], 2.2, 0.13);
+    for (const m of [bodyMesh, chassis, axles, wheelF, wheelR]) m.setEnabled(false);
+    loose.forEach((w, i) => { const p = place(AXLES[i]); w.m.setEnabled(true); w.live = true; w.p = [p[0], p[1] + 0.1, 0]; w.v = [vx * (0.55 + 0.35 * (1 - i)), 3 + Math.random() * 2.4, (i ? -1 : 1) * (0.6 + Math.random())]; });
     const h = place([-0.15, 1.05, 0]);
     Object.assign(thrown, { live: true, p: [h[0], Math.max(h[1], profile(h[0]) + 1.15), 0], v: [vx * 0.9 + 2, 5.2, 0.7], a: Math.min(a, 0.5), w: -5.2 });
-    rig.thrown(true); riderMesh.parent = thrownNode; riderMesh.position.set(0.15, -1.05, 0);
+    riderMesh.parent = thrownNode; riderMesh.position.set(0.15, -1.05, 0);
     smoke.burst(bike.x, profile(bike.x), vx);
     sfx.crash(); if (!K2K) showFlash(reason, 900, '#ff2e2e');
     bike.v = 0; bike.vx = 0; bike.vy = 0;
@@ -281,6 +283,7 @@ const trials = TRIALS ? createTrials(live, bike, {
 }) : null;
 const rig = TRIALS ? createRiderRig(riderMesh, scene) : null;
 const bodyPoints = TRIALS ? sampleShape(bodyMesh, 0.15) : null;
+const partPoints = TRIALS ? sampleShape(chassis, 0.21) : null;
 const riderPoints = TRIALS ? sampleShape(riderMesh, 0.17).filter((p) => p[0] < 0.1 || p[1] > 1) : null;
 const debris = TRIALS ? createDebris(scene, shadows, (x, z) => on(x).groundAt(x, z), { red: shardMat('shardRed', BIKE_RED, 0.22), black: shardMat('shardBlack', BLACK, 0) }) : null;
 function shardMat(name, color, glow) { const m = flatMat(name, color, 0.3); m.emissiveColor = color.scale(glow); m.backFaceCulling = false; return m; }
@@ -307,15 +310,15 @@ function trialsRespawn() {
 const DUST = { tarmac: 0.7, wet_tarmac: 0.62, gravel: 0.8, broken: 0.72, sand: 0.95, mud: 0.45, wood: 0.75, water: 0.8 };
 const dustTone = () => (K2K && patchAt(roadSky, bike.x)?.kind === 'snow' ? 1 : DUST[L.surfNameAt(bike.x)] ?? 0.75);
 function restoreModel() {
-  for (const m of [bodyMesh, wheelF, wheelR, ...frameParts]) m.setEnabled(true);
+  for (const m of [bodyMesh, chassis, axles, wheelF, wheelR]) m.setEnabled(true);
   thrown.live = false; riderMesh.setEnabled(true); riderMesh.parent = bodyMesh.parent; riderMesh.position.set(0, 0, 0);
-  rig.thrown(false); rig.snap(); susp.y = 0; susp.v = 0; shake = 0;
+  rig.snap(); susp.y = 0; susp.v = 0; shake = 0;
 }
 // everything that reacts: suspension, rider, wreckage, landing outline
 function updateTrialsFx(dt, wdt) {
   if (bike.queued) susp.v -= 26 * Math.min(wdt, 1 / 60);      // crouch before the spring
   susp.v += (-susp.y * 260 - susp.v * 17) * Math.min(wdt, 1 / 60); susp.y = Math.max(-0.17, Math.min(0.05, susp.y + susp.v * Math.min(wdt, 1 / 60)));
-  bodyMesh.position.y = susp.y;
+  bodyMesh.position.y = chassis.position.y = susp.y;
   if (!thrown.live) riderMesh.position.y = susp.y * 0.7;
   const surf = surfaceAt(bike.x);
   rig.update(wdt, { air: !bike.grounded, pitch: bike.pitch, slope: slopeAt(bike.x), brake: raceState === 'racing' && input.brake && bike.v > 1 ? 1 : 0, crouch: bike.queued ? 1 : 0, speed: Math.min(1, bike.v / 28), rough: surf.bump > 0.02 ? 1 : 0 });
@@ -785,9 +788,9 @@ if (K2K) {
   const m = new StandardMaterial('beam', scene); m.diffuseTexture = t; m.useAlphaFromDiffuseTexture = true; m.disableLighting = true; m.emissiveColor = Color3.White(); m.backFaceCulling = false; m.disableDepthWrite = true; m.fogEnabled = false;
   beam = MeshBuilder.CreatePlane('beam', { width: 11, height: 4.4, sideOrientation: 2 }, scene); beam.material = m; beam.isPickable = false; beam.setEnabled(false);
   // fixed to the bike: the light leaves from the lamp in the nose of the fairing, however the bike is tilted
-  const LAMP = [0.6, 0.93], DIP = -0.07;
+  const LAMP = [0.63, 0.99], DIP = -0.07;
   beam.parent = model; beam.rotation.z = DIP; beam.position.set(LAMP[0] + 5.5 * Math.cos(DIP), LAMP[1] + 5.5 * Math.sin(DIP), 0);
-  lens = MeshBuilder.CreateSphere('lens', { diameterX: 0.16, diameterY: 0.12, diameterZ: 0.24, segments: 6 }, scene);
+  lens = MeshBuilder.CreateSphere('lens', { diameterX: 0.1, diameterY: 0.14, diameterZ: 0.13, segments: 6 }, scene);
   lens.material = new StandardMaterial('lens', scene); lens.material.disableLighting = true; lens.material.emissiveColor = Color3.White(); lens.material.fogEnabled = false;
   lens.parent = model; lens.position.set(LAMP[0] + 0.02, LAMP[1], 0); lens.isPickable = false; lens.setEnabled(false);
   const st = new DynamicTexture('starTex', { width: 2048, height: 1024 }, scene, true), sc = st.getContext(); sc.clearRect(0, 0, 2048, 1024);
