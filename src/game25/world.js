@@ -7,6 +7,7 @@ import {
   Color3, Vector3, MeshBuilder, StandardMaterial, TransformNode, DynamicTexture, Texture,
 } from '@babylonjs/core';
 import { ROCK_Z0 } from './k2k.js';
+import { ORDER, reliefAt, buttress, ledges, roadRelief } from './displace.js';
 import { computeLevel } from './level.js';
 import { Geo, mulberry32, noise, fbm, ss, lerp, clamp01 } from './geo.js';
 
@@ -182,16 +183,24 @@ function* levelSteps(scene, shadows, leg, made, { mobile = false, apron = APRON_
 
   // where the ghat road is cut into rock; between cuttings the land drops and the view opens
   const cutting = (x) => ss(noise(x * 0.028 + 5), 0.46, 0.60);
+  // the height field of this place, mixed with its neighbour's near a border; quiet around water and lakes
+  const relief = (x, z) => {
+    const i = biomeIx(x), id = biomes[i].id; let r = reliefAt(id, x, z);
+    if (i > 0 && x < biomes[i].x0 + BLEND) r = lerp(reliefAt(biomes[i - 1].id, x, z), r, 0.5 + 0.5 * ss(x, biomes[i].x0, biomes[i].x0 + BLEND));
+    else if (i < biomes.length - 1 && x > biomes[i + 1].x0 - BLEND) r = lerp(r, reliefAt(biomes[i + 1].id, x, z), 0.5 * ss(x, biomes[i + 1].x0 - BLEND, biomes[i + 1].x0));
+    return r * ss(x, X0, X0 + 5) * (1 - ss(x, X1 - 5, X1)) * (at(x).lake && z < 0 ? 1 - ss(-z, 12, 17) : 1);      // stages meet on level ground
+  };
   const land = (x, z) => {
     const az = Math.abs(z), B = at(x), s = sample(S, x), n = fbm(x * 0.032 + 40, z * 0.05 + 11) - 0.42;
     let far;
     if (z < 0) {
       far = s + B.back * ss(az, 7, 46) + n * B.relief * 2 * ss(az, 6, 30);
       if (B.wall) far -= 15 * ss(az, 11, 34) * (1 - cutting(x)) * Math.min(1, B.wall / 6);
-      if (B.wall) far += B.wall * ss(az, 4.9, 7.4) * cutting(x) * (0.75 + 0.5 * noise(x * 0.35, z * 0.3));
+      if (B.wall) { const jut = buttress(x) * ss(az, 4.6, 5.6) * ss(x, X0, X0 + 5) * (1 - ss(x, X1 - 5, X1)); far += B.wall * ledges(ss(az + jut, 4.9, 8.6), x) * cutting(x) * (0.82 + 0.36 * noise(x * 0.35, z * 0.3)); }
       if (B.terrace > 0.4 && az > 8) far = lerp(far, s - Math.floor((az - 8) / 3.4) * 0.75, B.terrace * (1 - ss(az, 19, 24)));
       if (B.lake) { const lk = lakeAt(x); if (lk) far = lerp(far, lk.y - 1.6, ss(az + (noise(x * 0.045) - 0.5) * 9, 16, 25) * B.lake); }
     } else far = s - B.front * ss(z, 3.9, 15) + n * 1.4 * ss(z, 5, 12);
+    far += relief(x, z);
     let y = lerp(under(x), far, z < 0 ? ss(az, 3.3, 8) : ss(az, 3.2, 6.5));
     for (const w of waterZones) {
       const d = Math.abs(x - w.mid - meander(w, z)) - w.half - az * 0.05;
@@ -205,7 +214,7 @@ function* levelSteps(scene, shadows, leg, made, { mobile = false, apron = APRON_
   const CH = 48, chunks = new Map();
   const chunk = (x) => {
     const k = Math.floor((x - X0) / CH);
-    if (!chunks.has(k)) chunks.set(k, { land: new Geo(rng), road: new Geo(rng), props: new Geo(rng), lamps: new Geo(rng) });
+    if (!chunks.has(k)) { const c = { land: new Geo(rng), road: new Geo(rng), props: new Geo(rng), lamps: new Geo(rng) }; c.props.coarse = mobile; chunks.set(k, c); }
     return chunks.get(k);
   };
 
@@ -214,21 +223,25 @@ function* levelSteps(scene, shadows, leg, made, { mobile = false, apron = APRON_
   for (let x = X0; x < X1;) {
     xs.push(x);
     const tight = waterZones.some((w) => x > w.x0 - w.soft - 4 && x < w.x1 + w.soft + 3);
-    x = Math.round((x + (tight ? 0.5 : 2)) * 2) / 2;
+    x = Math.round((x + (tight ? 0.5 : mobile ? 2 : 1)) * 2) / 2;
   }
   xs.push(X1);
-  const zBack = [-2.1, -2.9, -3.7, -4.9, -6.1, -7.4, -9.2, -11.4, -14.8, -18.2, -21.6, -25, -30, -37, -46, -58, -74, -92];
-  const zFront = [2.1, 2.9, 3.7, 5, 6.6, 9, 12, 17, 25, 38];
+  // rows close together where the camera is near enough to see the relief
+  const zBack = (mobile ? [2.1, 2.9, 3.7, 4.9, 5.7, 6.6, 7.6, 8.8, 10.2, 12, 14.8, 18.2, 21.6, 25, 30, 37, 46, 58, 74, 92]
+    : [2.1, 2.9, 3.7, 4.8, 5.6, 6.4, 7.2, 8, 8.8, 9.6, 10.4, 11.2, 12, 12.8, 13.6, 14.4, 15.2, 16, 18.2, 20, 22, 25, 28, 32, 37, 46, 58, 74, 92]).map((z) => -z);
+  const zFront = mobile ? [2.1, 2.9, 3.7, 4.8, 5.6, 6.4, 7.2, 8, 8.8, 9.6, 12, 16, 25, 38] : [2.1, 2.9, 3.7, 4.8, 5.6, 6.4, 7.2, 8, 8.8, 9.6, 10.4, 11.2, 12, 12.8, 13.6, 14.4, 16, 19, 25, 38];
+  const nearWater = (x) => waterZones.some((w) => x > w.x0 - w.soft - 5 && x < w.x1 + w.soft + 5);
   for (const rows of [zBack, zFront]) {
     let prev = null;
     for (let i = 0; i < xs.length; i++) {
-      const x = xs[i], edge = i === 0 || i === xs.length - 1;
-      if (i % 6 === 0) yield;
+      const x = xs[i], edge = i === 0 || i === xs.length - 1, tidy = nearWater(x) ? 0 : ORDER[idAt(x)] || 0, rocky = at(x).wall ? cutting(x) : 0;
+      if (i % 3 === 0) yield;
       const col = rows.map((z, j) => {
-        const free = j > 4 && !(at(x).terrace > 0.4 && z < 0 && z > -24) ? 1 : 0;   // inner rows stay put so they meet the road
+        const order = z < 0 && rocky > 0.1 && z > -13 ? 0 : tidy;        // bare rock keeps its broken edges
+        const free = (1 - order) * (Math.abs(z) > 5.5 && !(at(x).terrace > 0.4 && z < 0 && z > -24) ? 1 : 0);   // inner rows stay put so they meet the road
         const step = Math.min(1, (xs[i + 1] ?? x) - x);
-        const jx = (edge ? 0 : free) * (noise(x * 3.1, z * 2.3) - 0.5) * step * 1.3, jz = free * (noise(x * 2.7 + 50, z * 1.9) - 0.5) * Math.min(3, Math.abs(z) * 0.16);
-        return [x + jx, land(x + jx, z + jz) - (j === 0 ? 0.3 : j === 1 ? 0.06 : 0), z + jz];   // tucked under the road edge
+        const jx = (edge ? 0 : free) * (noise(x * 3.1, z * 2.3) - 0.5) * step * 1.3, jz = free * (noise(x * 2.7 + 50, z * 1.9) - 0.5) * Math.abs((rows[j + 1] ?? z) - z) * 0.55;
+        return [x + jx, land(x + jx, z + jz) - (j === 0 ? 0.3 : j === 1 ? 0.06 : 0), z + jz, relief(x + jx, z + jz)];   // tucked under the road edge
       });
       if (prev) {
         const g = chunk(prev[0][0]).land, B = at(x);
@@ -239,10 +252,11 @@ function* levelSteps(scene, shadows, leg, made, { mobile = false, apron = APRON_
             const steep = 1 - Math.abs(ny) / (Math.hypot(nx, ny, nz) || 1);
             let v = lerp(B.ground, B.rock, ss(steep, 0.16, 0.5));              // steep faces show rock
             v *= 0.955 + 0.09 * noise(a[0] * 0.09, a[2] * 0.12 + 30);
+            v *= 1 + 0.16 * Math.max(-1, Math.min(0.6, (a[3] || 0) * 1.6));      // light gathers on crests and drains from hollows
             if (j < 3) v *= 0.93;                                              // worn verge grounds the road
             g.tri(a, b, c, g.jit(grey(v, B.tint), 0.02));
           };
-          if ((i + j) % 2) { face(prev[j], col[j], col[j + 1]); face(prev[j], col[j + 1], prev[j + 1]); } else { face(prev[j], col[j], prev[j + 1]); face(col[j], col[j + 1], prev[j + 1]); }
+          if ((tidy && !(rows === zBack && rocky > 0.1 && j < 14)) || (i + j) % 2) { face(prev[j], col[j], col[j + 1]); face(prev[j], col[j + 1], prev[j + 1]); } else { face(prev[j], col[j], prev[j + 1]); face(col[j], col[j + 1], prev[j + 1]); }
         }
       }
       prev = col;
@@ -266,6 +280,8 @@ function* levelSteps(scene, shadows, leg, made, { mobile = false, apron = APRON_
     const c = [x, profile(x) + lift, z];
     for (let i = 0; i < n; i++) g.tri(c, P[i], P[(i + 1) % n], grey(v, tint));
   };
+  // hazards and snow sit on an even surface, so they stay easy to read
+  const calm = (q) => { let k = 1; for (const o of obstacles) { const d = Math.abs(o.x - q); if (d < 6) k = Math.min(k, ss(d, 2.6, 6)); } for (const p of patches) if (p.kind === 'snow') { const d = Math.max(p.x0 - 9 - q, q - p.x1 - 9); if (d < 4) k = Math.min(k, ss(d, 0, 4)); } return k; };
   for (let x = X0; x < X1; x += 0.5) {
     if ((x - X0) % 16 === 0) yield;
     const name = surfAt(x + 0.25), next = surfAt(x + 0.75);
@@ -286,7 +302,11 @@ function* levelSteps(scene, shadows, leg, made, { mobile = false, apron = APRON_
     const v = (clean && name === 'wet_tarmac' ? 0.55 : ROAD[name]) *      // lighter where small dark hazards must stand out
        (name === 'tarmac' || name === 'wet_tarmac' ? 1 : 0.97 + 0.06 * noise(x * 0.7));
     const c = grey(v, T);
-    g.quad([x, ya, e(x, -1)], [b, yb, e(b, -1)], [b, yb, e(b, 1)], [x, ya, e(x, 1)], c);
+    {
+      const rough = wob > 0, Z = mobile ? [-1, -0.78, -0.46, 0, 0.46, 0.78, 1] : [-1, -0.8, -0.63, -0.46, -0.3, -0.05, 0.05, 0.3, 0.46, 0.63, 0.8, 1];
+      const pt = (q, y, u) => { const z = u * Math.abs(e(q, Math.sign(u) || 1)); return [q, y + roadRelief(q, z, rough) * calm(q), z]; };
+      for (let j = 0; j < Z.length - 1; j++) g.quad(pt(x, ya, Z[j]), pt(b, yb, Z[j]), pt(b, yb, Z[j + 1]), pt(x, ya, Z[j + 1]), c);
+    }
     // kerb: the visible thickness of the road
     for (const s of [-1, 1]) g.quad([x, ya, e(x, s)], [b, yb, e(b, s)], [b, yb - 0.5, e(b, s) + s * 0.22], [x, ya - 0.5, e(x, s) + s * 0.22], grey(v * 0.72, T), [x, ya - 0.2, 0]);
     if (name !== next && next !== 'wood') continue;
@@ -366,7 +386,7 @@ function* levelSteps(scene, shadows, leg, made, { mobile = false, apron = APRON_
       const g = propsAt(x), s = 1.7 + rng() * 1.7, v = leafAt(x, z), lean = (rng() - 0.5) * 0.6;
       branch(g, [x, y - 0.3, z], [x + lean, y + s * 1.25, z], 0.13 * s, grey(v * 0.62, T));
       const n = 2 + Math.floor(rng() * 3);
-      for (let i = 0; i < n; i++) { const r = s * (0.55 + rng() * 0.35); g.blob(x + lean + (rng() - 0.5) * s * 1.1, y + s * (1.35 + rng() * 0.75), z + (rng() - 0.5) * s * 0.9, r * 1.15, r * 0.82, r, grey(v * (0.92 + rng() * 0.16), T)); }
+      for (let i = 0; i < n; i++) { const r = s * (0.55 + rng() * 0.35); g.lump(x + lean + (rng() - 0.5) * s * 1.1, y + s * (1.35 + rng() * 0.75), z + (rng() - 0.5) * s * 0.9, r * 1.15, r * 0.82, r, grey(v * (0.92 + rng() * 0.16), T), 'leaf'); }
     },
     acacia(x, z, y, T) {            // flat-topped thorn tree
       const g = propsAt(x), s = 1.1 + rng() * 0.8, v = leafAt(x, z), top = y + 2.5 * s;
@@ -412,7 +432,7 @@ function* levelSteps(scene, shadows, leg, made, { mobile = false, apron = APRON_
     },
     stack(x, z, y, T) {
       const g = propsAt(x), v = at(x).rock, s = 1.2 + rng() * 1.6; let yy = y;
-      for (let k = 0; k < 3; k++) { const r = s * (1 - k * 0.24); g.blob(x + (rng() - 0.5) * r * 0.6, yy + r * 0.62, z, r * 1.25, r * 0.8, r, grey(v * (1 + k * 0.1), T), 0.14); yy += r * 1.25; }
+      for (let k = 0; k < 3; k++) { const r = s * (1 - k * 0.24); g.lump(x + (rng() - 0.5) * r * 0.6, yy + r * 0.62, z, r * 1.25, r * 0.8, r, grey(v * (1 + k * 0.1), T), 'rock'); yy += r * 1.25; }
       for (let k = 0; k < 4; k++) { const r = s * (0.4 + rng() * 0.5); g.blob(x + (rng() - 0.5) * s * 5, y + r * 0.4, z + (rng() - 0.5) * 3, r * 1.2, r * 0.8, r, grey(v, T), 0.16); }
     },
     tower(x, z, y, T) {
@@ -433,7 +453,7 @@ function* levelSteps(scene, shadows, leg, made, { mobile = false, apron = APRON_
     bush(x, z, y, T) { const g = propsAt(x), r = 0.3 + rng() * 0.6; g.blob(x, y + r * 0.4, z, r * 1.3, r * 0.8, r, grey(leafAt(x, z) * 1.12, T)); },
     rocks(x, z, y, T) {
       const g = propsAt(x), r = 0.25 + rng() * rng() * 1.7, v = at(x).rock * (0.95 + rng() * 0.35);
-      g.blob(x, y + r * 0.25, z, r * 1.25, r * 0.8, r, grey(v, T), 0.3);
+      g.lump(x, y + r * 0.25, z, r * 1.25, r * 0.8, r, grey(v, T), 'rock');
       if (r > 0.7) g.blob(x + r * 1.3, y + r * 0.1, z + r * 0.5, r * 0.5, r * 0.38, r * 0.45, grey(v, T), 0.3);
     },
     grass(x, z, y, T) {
@@ -727,6 +747,7 @@ function* levelSteps(scene, shadows, leg, made, { mobile = false, apron = APRON_
     if (p.kind === 'snow') {                 // lying across the road, thin at both ends, with the ruts of whoever went before
       const depth = (x) => ss(x, p.x0 - 7, p.x0 + 3) * (1 - ss(x, p.x1 - 3, p.x1 + 7));
       for (let x = p.x0 - 7; x < p.x1 + 7; x += 1) {
+        if (((x - p.x0) | 0) % 8 === 0) yield;
         const g = chunk(x).road, T = at(x).tint, Z = [-3.05, -1.9, -1.25, -0.85, 0.5, 0.95, 1.8, 3.05];
         const pt = (q, z, j) => { const d = depth(q), rut = j === 2 || j === 3 || j === 4 || j === 5; const zz = Math.abs(z) > 3 ? z * (0.25 + 0.75 * d) + (noise(q * 0.5, z) - 0.5) * 0.5 : z * (0.4 + 0.6 * d); return [q, profile(q) + 0.012 + d * (rut ? 0.018 : 0.035 + 0.05 * noise(q * 0.4, z + 9)), zz]; };
         for (let j = 0; j < Z.length - 1; j++) g.quad(pt(x, Z[j], j), pt(x + 1, Z[j], j), pt(x + 1, Z[j + 1], j + 1), pt(x, Z[j + 1], j + 1), g.jit(grey(j === 2 || j === 4 ? 0.8 : 0.99, T), 0.015));
@@ -735,6 +756,7 @@ function* levelSteps(scene, shadows, leg, made, { mobile = false, apron = APRON_
     } else {                                 // tall kans grass, bent over by the gusts: you see the wind before it reaches you
       p.reeds = [];
       for (let x = p.x0 - 26; x < p.x1 + 4; x += (mobile ? 5.5 : 3.6) + rng() * 2) {
+        yield;
         const g = new Geo(rng), T = at(x).tint, n = 9;
         for (let i = 0; i < n; i++) { const h = 1.3 + rng() * 0.9, u = rng() - 0.5, ox = u * 0.5, oz = (rng() - 0.5) * 0.5, f = u * 0.5, a = [ox, -0.1, oz], b = [ox + f * 0.4 - 0.08, h * 0.55, oz], c = [ox + f - 0.34, h * 0.86, oz], d = [ox + f - 0.72, h, oz]; const lf = grey(at(x).leaf * 0.7, T); g.beam(a, b, 0.05, 0.035, lf, 3); g.beam(b, c, 0.035, 0.12, grey(at(x).leaf * 1.1, T), 4); g.beam(c, d, 0.12, 0.02, grey(at(x).leaf * 1.25, T), 4); }
         for (let i = 0; i < 7; i++) { const u = rng() - 0.5, h = 0.5 + rng() * 0.5; g.beam([u * 0.6, -0.1, 0], [u * 1.5 - 0.15, h, (rng() - 0.5) * 0.6], 0.07, 0.01, grey(at(x).leaf * 0.6, T), 3); }
@@ -754,7 +776,7 @@ function* levelSteps(scene, shadows, leg, made, { mobile = false, apron = APRON_
       const Z = [-2.68, -2.45, -1, 0.4, 1.7, 2.45, 2.68], R = Z.map(sec);
       for (let j = 0; j < Z.length - 1; j++) for (let i = 0; i < n; i++) g.quad(R[j][i], R[j][i + 1], R[j + 1][i + 1], R[j + 1][i], grey(tar * (i < 1 ? 0.86 : i < 4 ? 0.93 : i < 7 ? 1.03 : 0.9), T));
     } else if (o.kind === 'rockfall') {      // it waits on the slope above; chips on the road show it has happened before
-      const rg = new Geo(rng); rg.blob(0, 0, 0, 0.5, 0.44, 0.52, grey(0.17, T), 0.16);
+      const rg = new Geo(rng); rg.lump(0, 0, 0, 0.5, 0.44, 0.52, grey(0.17, T), 'rock');
       const kid = []; for (let i = 0; i < 4; i++) { const cg = new Geo(rng); cg.blob(0, 0, 0, 0.15, 0.13, 0.15, grey(0.22, T), 0.25); kid.push(cg); }
       o.mesh = rg.mesh('rock', scene, landMat); o.bits = kid.map((c, i) => ({ m: c.mesh('chip', scene, landMat), dx: (rng() - 0.5) * 2.2, dz: 1.2 + i * 0.7, ph: rng() * 6 }));
       for (const m of [o.mesh, ...o.bits.map((b) => b.m)]) { m.unfreezeWorldMatrix(); m.doNotSyncBoundingInfo = false; m.position.set(o.x, land(o.x, ROCK_Z0) + 0.3, ROCK_Z0); shadows.addShadowCaster(m); }
@@ -765,7 +787,7 @@ function* levelSteps(scene, shadows, leg, made, { mobile = false, apron = APRON_
       if (rng() < 0.5) splat(g, o.x + w * 0.05, z + 0.1, w * 0.27, rz * 0.5, 0.5, T, 0.04);          // rainwater
       stones(7, w * 1.7, rz * 3, 0.09);
     } else if (o.kind === 'boulder') {
-      const r = h * 0.72; g.blob(o.x, y + h * 0.44, 0, w * 0.55, h * 0.64, 0.72, grey(0.2, T), 0.16);
+      const r = h * 0.72; g.lump(o.x, y + h * 0.44, 0, w * 0.55, h * 0.64, 0.72, grey(0.2, T), 'rock');
       g.blob(o.x + (rng() - 0.5) * w * 0.4, y + h * 0.3, 0.95 + rng() * 0.2, r * 0.75, h * 0.45, r * 0.7, grey(0.25, T), 0.2); g.blob(o.x + (rng() - 0.5) * w * 0.4, y + h * 0.28, -1.0 - rng() * 0.3, r * 0.7, h * 0.42, r * 0.7, grey(0.24, T), 0.2);
       stones(6, w * 1.6, 3.4, 0.07);
     } else if (o.kind === 'rubble') {        // a small slide, thick on the hill side and thinning across the road

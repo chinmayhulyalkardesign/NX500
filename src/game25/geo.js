@@ -32,6 +32,14 @@ const ICO_V = [[-1, PHI, 0], [1, PHI, 0], [-1, -PHI, 0], [1, -PHI, 0], [0, -1, P
   .map((v) => { const l = Math.hypot(...v); return v.map((c) => c / l); });
 const ICO_F = [[0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11], [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6], [7, 1, 8], [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9], [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1]];
 
+// the same ball cut finer, for shapes whose surface is displaced
+const FINE = (() => {
+  const V = [...ICO_V], F = [], key = new Map();
+  const mid = (a, b) => { const k = a < b ? a * 1000 + b : b * 1000 + a; if (!key.has(k)) { const m = V[a].map((c, i) => c + V[b][i]), l = Math.hypot(...m); V.push(m.map((c) => c / l)); key.set(k, V.length - 1); } return key.get(k); };
+  for (const [a, b, c] of ICO_F) { const x = mid(a, b), y = mid(b, c), z = mid(c, a); F.push([a, x, z], [b, y, x], [c, z, y], [x, y, z]); }
+  return { V, F };
+})();
+
 export class Geo {
   constructor(rng) { this.p = []; this.n = []; this.c = []; this.rng = rng; }
 
@@ -72,6 +80,20 @@ export class Geo {
     const t = this.rng() * 6.28, c = Math.cos(t), s = Math.sin(t);
     const V = ICO_V.map((v) => { const k = 1 + (this.rng() - 0.5) * 2 * rough; return [x + (v[0] * c - v[2] * s) * rx * k, y + v[1] * ry * k, z + (v[0] * s + v[2] * c) * rz * k]; });
     for (const f of ICO_F) this.tri(V[f[0]], V[f[1]], V[f[2]], this.jit(col, jit), [x, y, z]);
+  }
+
+  // a ball with its surface pushed in and out. rock: split along flat planes. leaf: swells into clumps
+  lump(x, y, z, rx, ry, rz, col, kind) {
+    if (this.coarse || z < -20 || Math.max(rx, rz) < 0.45) return this.blob(x, y, z, rx, ry, rz, col, kind === 'rock' ? 0.24 : 0.16);
+    const R = this.rng, s0 = R() * 90, t = R() * 6.28, ct = Math.cos(t), st = Math.sin(t), planes = [];
+    if (kind === 'rock') for (let i = 0; i < 9; i++) { const a = R() * 6.283, u = R() * 1.7 - 0.7, w = Math.sqrt(Math.max(0, 1 - u * u)); planes.push([Math.cos(a) * w, u, Math.sin(a) * w, 0.7 + R() * 0.26]); }
+    const P = FINE.V.map((v) => {
+      let k;
+      if (kind === 'rock') { k = 1.12; for (const p of planes) { const d = v[0] * p[0] + v[1] * p[1] + v[2] * p[2]; if (d > 0.05) k = Math.min(k, p[3] / d); } k *= 0.97 + 0.06 * R(); }
+      else k = 0.80 + 0.36 * noise(v[0] * 1.9 + s0, v[1] * 1.9 + v[2] * 2.3) + 0.1 * R();
+      return [x + (v[0] * ct - v[2] * st) * rx * k, y + v[1] * ry * k, z + (v[0] * st + v[2] * ct) * rz * k];
+    });
+    for (const f of FINE.F) this.tri(P[f[0]], P[f[1]], P[f[2]], this.jit(col, 0.05), [x, y, z]);
   }
 
   mesh(name, scene, material) {
