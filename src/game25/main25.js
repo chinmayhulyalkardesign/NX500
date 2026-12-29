@@ -8,6 +8,7 @@ import '@babylonjs/loaders/glTF';
 import { LEG_CREEKS, LEG_PUNE, LEG_GHATS, LEG_VALLEY, LEG_KAAS, LEG_FULL } from './level.js';
 import { buildLevel, buildLevelSteps } from './world.js';
 import { createTrials, TUNE } from './trials.js';
+import { createSpin } from './spin.js';
 import { createDebris, sampleShape } from './debris.js';
 import { createRiderRig } from './riderRig.js';
 import { createSfx } from './sfx.js';
@@ -144,13 +145,15 @@ function flatMat(name, color, spec = 0) {
 }
 const meshes = (await SceneLoader.ImportMeshAsync(null, '/', 'rider25.glb', scene)).meshes;
 let wheelF = null, wheelR = null, model = null, bodyMesh = null, chassis = null, axles = null, riderMesh = null;
+const spokes = [];
 for (const m of meshes) {
   if (m.getTotalVertices && m.getTotalVertices() > 0) {
-    m.material = /wheel|chassis|axles/i.test(m.name) ? bikeMats.parts : /rider/i.test(m.name) ? bikeMats.rider : bikeMats.body;
+    m.material = /wheel|spin|chassis|axles/i.test(m.name) ? bikeMats.parts : /rider/i.test(m.name) ? bikeMats.rider : bikeMats.body;
     m.receiveShadows = true; m.hasVertexAlpha = false; shadows.addShadowCaster(m);
   }
   if (/wheelF/i.test(m.name)) wheelF = m;
   if (/wheelR/i.test(m.name)) wheelR = m;
+  if (/^spin/i.test(m.name)) spokes[m.name.endsWith('F') ? 0 : 1] = m;          // spokes, discs and their bolts
   if (/^body/i.test(m.name)) bodyMesh = m;
   if (/^chassis/i.test(m.name)) chassis = m;
   if (/^axles/i.test(m.name)) axles = m;          // fork legs, mudguard, brakes, swingarm: stay down with the wheels
@@ -158,6 +161,12 @@ for (const m of meshes) {
   if (m.name === '__root__') model = m;
 }
 for (const w of [wheelF, wheelR]) w.rotationQuaternion = null;
+[wheelF, wheelR].forEach((w, i) => { spokes[i].rotationQuaternion = null; spokes[i].parent = w; spokes[i].position.set(0, 0, 0); });
+// smears: [z, inner radius, outer radius, grey, how solid] for spokes, disc, disc carrier (and sprocket)
+const spin = createSpin([
+  { wheel: wheelF, spokes: spokes[0], layers: [[0, 0.03, 0.24, 0.075, 0.5], [0.061, 0.1, 0.147, 0.5, 0.97], [0.060, 0.03, 0.102, 0.13, 0.62], [-0.053, 0.1, 0.147, 0.5, 0.97], [-0.052, 0.03, 0.102, 0.13, 0.62]] },
+  { wheel: wheelR, spokes: spokes[1], layers: [[0, 0.03, 0.202, 0.075, 0.5], [0.075, 0.075, 0.119, 0.5, 0.97], [0.074, 0.03, 0.077, 0.13, 0.62], [-0.093, 0.06, 0.106, 0.38, 0.97]] },
+], scene);
 const AXLES = [wheelF, wheelR].map((w) => [w.position.x, w.position.y, 0]);
 
 // ---------- particles: dust + splash ----------
@@ -272,6 +281,7 @@ const trials = TRIALS ? createTrials(live, bike, {
     debris.burst('red', bodyPoints.map(place), [vx, Math.max(vy, 0)], 2.6, 0.18);
     debris.burst('black', partPoints.map(place), [vx * 0.9, Math.max(vy, 0)], 2.2, 0.13);
     for (const m of [bodyMesh, chassis, axles, wheelF, wheelR]) m.setEnabled(false);
+    spin.hide();
     loose.forEach((w, i) => { const p = place(AXLES[i]); w.m.setEnabled(true); w.live = true; w.p = [p[0], p[1] + 0.1, 0]; w.v = [vx * (0.55 + 0.35 * (1 - i)), 3 + Math.random() * 2.4, (i ? -1 : 1) * (0.6 + Math.random())]; });
     const h = place([-0.15, 1.05, 0]);
     Object.assign(thrown, { live: true, p: [h[0], Math.max(h[1], profile(h[0]) + 1.15), 0], v: [vx * 0.9 + 2, 5.2, 0.7], a: Math.min(a, 0.5), w: -5.2 });
@@ -311,6 +321,7 @@ const DUST = { tarmac: 0.7, wet_tarmac: 0.62, gravel: 0.8, broken: 0.72, sand: 0
 const dustTone = () => (K2K && patchAt(roadSky, bike.x)?.kind === 'snow' ? 1 : DUST[L.surfNameAt(bike.x)] ?? 0.75);
 function restoreModel() {
   for (const m of [bodyMesh, chassis, axles, wheelF, wheelR]) m.setEnabled(true);
+  spin.refresh();
   thrown.live = false; riderMesh.setEnabled(true); riderMesh.parent = bodyMesh.parent; riderMesh.position.set(0, 0, 0);
   rig.snap(); susp.y = 0; susp.v = 0; shake = 0;
 }
@@ -446,8 +457,7 @@ function creepBike(dt) {
 function syncModel(x, y, pitch, bump, wheel) {
   model.position.set(x, y + 0.02 + bump, 0);
   model.rotationQuaternion = Quaternion.RotationYawPitchRoll(0, K2K ? K.roll : 0, pitch);
-  if (wheelF) wheelF.rotation.z = wheel;
-  if (wheelR) wheelR.rotation.z = wheel;
+  if (!bike.dead) spin.update(wheel, bike.grounded ? bike.v : bike.vx, Math.min(0.05, engine.getDeltaTime() / 1000) * slow);
 }
 
 // ---------- input ----------
