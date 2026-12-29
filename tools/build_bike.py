@@ -121,6 +121,23 @@ bars, pegs = V[(abs(V[:, 2]) > .33) & (abs(V[:, 1] - 1.12) < .05) & (V[:, 0] > 0
 print('bars', np.round(bars, 3), 'peg top', round(pegs[:, 1].max(), 3))
 rv[:, 0] += hand * (bars[0] + .035 - .24); rv[:, 1] += hand * (bars[1] - 1.055) + foot * (pegs[:, 1].max() - .293)
 
+# he was modelled half standing, a hand's breadth above the saddle. Sit him down: hips onto the seat, knees bent against
+# the tank, feet left on the pegs, hands left on the bars
+def sit(v):
+    side = np.where(v[:, 2] < 0, -1, 1); q = v.copy(); q[:, 2] = abs(q[:, 2])
+    hip, knee, ankle = np.array([-.22, .975, .13]), np.array([-.115, .80, .295]), np.array([-.235, .43, .262])
+    hip2, knee2 = hip + [-.075, -.092, 0], np.array([.035, .795, .262])
+    def bone(a, b, a2, b2):                                                  # carry a limb from one line to another, stretched only along its length
+        d, e = b - a, b2 - a2; l, m = np.linalg.norm(d), np.linalg.norm(e); d, e = d / l, e / m; w = np.cross(d, e); c = d @ e; K = np.array([[0, -w[2], w[1]], [w[2], 0, -w[0]], [-w[1], w[0], 0]]); Q = np.eye(3) + K + K @ K / (1 + c)
+        r = q - a; t = r @ d; return a2 + (r - t[:, None] * d) @ Q.T + (t * m / l)[:, None] * e, t / l
+    thigh, tt = bone(hip, knee, hip2, knee2); shin, ts = bone(knee, ankle, knee2, ankle)
+    lean, pv = .06, hip2[:2]; r = q[:, :2] + (hip2 - hip)[:2] - pv; trunk = q.copy(); up = ss(q[:, 1], 1.0, 1.25) * lean                                    # the back follows down and leans in
+    trunk[:, 0], trunk[:, 1] = pv[0] + r[:, 0] * np.cos(up) - r[:, 1] * np.sin(up), pv[1] + r[:, 0] * np.sin(up) + r[:, 1] * np.cos(up)
+    bis = (knee - hip) / np.linalg.norm(knee - hip) + (ankle - knee) / np.linalg.norm(ankle - knee); bis /= np.linalg.norm(bis)
+    low = ss((q - knee) @ bis, -.075, .075)[:, None]; foot_ = (1 - ss(q[:, 1], .36, .50))[:, None]; leg = ss(tt, .05, .62) * (q[:, 1] < 1.08) * ss(q[:, 2], .03, .11); leg = np.maximum(leg, low[:, 0] * (q[:, 1] < .9))[:, None]
+    grip = (1 - ss(np.hypot(v[:, 0] - .2, v[:, 1] - 1.1), .15, .40)) * (v[:, 1] > .95) * ss(q[:, 2], .16, .24); grip = grip[:, None]
+    out = trunk * (1 - leg) + (thigh * (1 - low) + (shin * (1 - foot_) + q * foot_) * low) * leg; out = out * (1 - grip) + q * grip; out[:, 2] *= side; return out
+rv = sit(rv)
 rv[:, 2] -= np.sign(rv[:, 2]) * hand * .022                                   # the new grips are a little closer together
 c = rv[rf].mean(1); rf = rf[~((c[:, 0] > .072) & (c[:, 1] > .93) & (c[:, 1] < 1.35) & (abs(c[:, 2]) > .2))]           # his fists were moulded onto the old bars: off they come at the sleeve
 rp = parts(len(rv), rf); rf = np.concatenate([f for f in rp if len(f) > 200])

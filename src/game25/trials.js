@@ -27,7 +27,7 @@ export function createTrials(L, bike, on) {
   const mid = (x) => (profile(x + 0.35) - profile(x - 0.35)) / 0.7;
   const nextGap = (x) => L.waterZones.find((w) => w.type === 'gap' && w.x0 > x - 1);
   const blockedBefore = (x, to) => L.obstacles.some((o) => o.x > x - 1 && o.x < to);
-  const hitObstacle = () => L.obstacles.some((o) => (o.kind === 'breaker' || (o.kind === 'rockfall' && Math.abs(o.z) > 0.95) ? false : o.kind === 'pothole' ? Math.abs(o.x - bike.x) < o.w / 2 - 0.05 && bike.y - profile(bike.x) < 0.1 : Math.abs(o.x - bike.x) < o.w / 2 + 0.4 && bike.y - profile(o.x) < o.h - 0.1));
+  const hitObstacle = () => L.obstacles.find((o) => (o.kind === 'breaker' || (o.kind === 'rockfall' && Math.abs(o.z) > 0.95) ? false : o.kind === 'pothole' ? Math.abs(o.x - bike.x) < o.w / 2 - 0.05 && bike.y - profile(bike.x) < 0.1 : Math.abs(o.x - bike.x) < o.w / 2 + 0.4 && bike.y - profile(o.x) < o.h - 0.1));
 
   // where the current jump comes down, and how long that takes
   function predict() {
@@ -36,7 +36,8 @@ export function createTrials(L, bike, on) {
     while (t < 5) { t += h; x += bike.vx * h; vy -= G * h; y += vy * h; if (y <= profile(x)) break; }
     return { x, y: profile(x), t, angle: Math.atan(ahead(x)) };
   }
-  function crash(reason) { if (!bike.dead) { bike.dead = true; const g = nextGap(bike.x - 25); if (g) misses.set(g, (misses.get(g) || 0) + 1); on.crash(reason); } }
+  let hit = null;        // the thing in the road that ended the last attempt
+  function crash(reason, o = null) { if (!bike.dead) { bike.dead = true; hit = o; const g = o || nextGap(bike.x - 25); if (g) misses.set(g, (misses.get(g) || 0) + 1); on.crash(reason); } }
   function launch(vx, vy, hopped) {
     Object.assign(bike, { grounded: false, vx, vy, airT: 0, bump: 0, hopped, queued: false });
     bike.landing = predict(); bike.airTotal = bike.landing.t;
@@ -45,7 +46,10 @@ export function createTrials(L, bike, on) {
   const reset = () => Object.assign(bike, fresh());
   const restart = () => { misses.clear(); reset(); };
   // back on the run-up to whatever was missed, already moving
-  const respawnX = (lastCP) => { const g = nextGap(bike.x - 25); return g && g.x0 - TUNE.RUNUP > lastCP && bike.x > g.x0 - 5 ? g.x0 - TUNE.RUNUP : lastCP; };
+  const respawnX = (lastCP) => {
+    if (hit) { const x = hit.x - TUNE.RUNUP; return x > lastCP && !waterAt(x) && !waterAt(x + 8) && !blockedBefore(x, x + 16) ? x : lastCP; }
+    const g = nextGap(bike.x - 25); return g && g.x0 - TUNE.RUNUP > lastCP && bike.x > g.x0 - 5 ? g.x0 - TUNE.RUNUP : lastCP;
+  };
 
   function step(dt, input, jump) {
     if (bike.dead) return;
@@ -59,7 +63,7 @@ export function createTrials(L, bike, on) {
       jump = false; bike.again = 0;
     } else if (sky && bike.grounded && (jump || bike.again > 0)) { bike.tip = sky.kind; bike.tipT = 0; }
     const surf = surfaceAt(bike.x), wz = waterAt(bike.x);
-    if (hitObstacle()) { crash('SHATTERED'); return; }
+    const struck = hitObstacle(); if (struck) { crash('SHATTERED', struck); return; }
     if (bike.grounded) {
       if (bike.again > 0) { jump = true; bike.again = 0; }
       const s = mid(bike.x), cosA = 1 / Math.sqrt(1 + s * s), sinA = s * cosA;
@@ -81,6 +85,7 @@ export function createTrials(L, bike, on) {
         const g = nextGap(bike.x), d = g ? g.x0 - bike.x : Infinity;
         if (d > 2 && d < mode.early && !blockedBefore(bike.x, g.x0)) { bike.queued = true; jump = false; }
       }
+      if (mode.help < Infinity && L.obstacles.some((o) => misses.get(o) >= mode.help && o.x > bike.x && o.x - o.w / 2 - bike.x < bike.v * 0.24 + 0.8)) jump = true;      // missed twice: hopped for you
       if (bike.queued) { const g = nextGap(bike.x); if (!g || g.x0 - bike.x <= 2) jump = true; }
       if (jump) { launch(vx, Math.max(0, vy) + mode.hop, true); bike.x += vx * dt; bike.y += 0.02 + bike.vy * dt; return; }   // keep moving in the frame of the jump
       // leave the ground when the ground genuinely falls away, not for every ripple

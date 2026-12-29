@@ -75,7 +75,7 @@ export function buildLevel(...args) { const g = buildLevelSteps(...args); let r;
 
 // the same, pausing often, so the next stretch of road can be built while you ride this one.
 // joinL/joinR: this end meets another stage, so stop exactly there. cities: [{ x, name }] signs.
-// clean: no decorative potholes or slabs, because on this road anything like that is a real hazard.
+// clean: no decorative potholes or slabs, because anything like that in the road is a real hazard.
 export function* buildLevelSteps(scene, shadows, leg, opts) {
   // record exactly what each slice creates: other parts of the game make things between slices
   const made = { m: [], t: [], x: [], a: [] }, lists = [['m', scene.meshes], ['t', scene.transformNodes], ['x', scene.textures], ['a', scene.materials]];
@@ -526,7 +526,7 @@ function* levelSteps(scene, shadows, leg, made, { mobile = false, apron = APRON_
     if (Math.round(x - X0) % 24 === 0) yield;
     const B = BIOMES[idAt(x)], T = at(x).tint, g = propsAt(x), i = Math.round(x - X0);
     // black-and-white parapet stones: the signature of a Sahyadri ghat road
-    if (B.parapet && i % 2 === 0 && dryRoad(x) && i % 46 < 38) for (const z of [-3.15, 3.2]) g.box(x, profile(x) + 0.17, z, 1.15, 0.62, 0.3, grey((i / 2) % 2 ? (clean ? 0.8 : 0.13) : 0.98, T), 0, 0.9);
+    if (B.parapet && i % 2 === 0 && dryRoad(x) && i % 46 < 38) for (const z of obstacles.some((o) => Math.abs(o.x - x) < 5) ? [-3.15] : [-3.15, 3.2]) g.box(x, profile(x) + 0.17, z, 1.15, 0.62, 0.3, grey((i / 2) % 2 ? (clean ? 0.8 : 0.13) : 0.98, T), 0, 0.9);
     // white guard stones elsewhere
     if (!B.parapet && i % 12 === 0 && dryRoad(x)) for (const z of [-3.2, 3.25]) { g.box(x, profile(x) + 0.17, z, 0.17, 0.62, 0.17, grey(0.98, T)); g.box(x, profile(x) + 0.42, z, 0.18, 0.13, 0.18, grey(0.13, T)); }
     // kilometre stone

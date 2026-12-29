@@ -125,7 +125,7 @@ const stageOpts = (i, leg) => {
   return { mobile: MOBILE, apron: K_APRON, seed: i + 1, joinL: i > 0, joinR: i < STAGES.length - 1, last: i === STAGES.length - 1, clean: true, cities: CITIES.filter((c) => c.km > st.km0 && c.km <= st.km1).map((c) => ({ name: c.name, x: leg.x0 + Math.min(len - 4, (c.km - st.km0) / (st.km1 - st.km0) * len) })) };
 };
 const stage0 = K2K ? makeStage(0, seed) : null;
-let L = buildLevel(scene, shadows, K2K ? stage0 : CURRENT_LEG, K2K ? stageOpts(0, stage0) : { mobile: MOBILE });
+let L = buildLevel(scene, shadows, K2K ? stage0 : CURRENT_LEG, K2K ? stageOpts(0, stage0) : { mobile: MOBILE, clean: true });
 // the long road is a chain of stages; ask whichever one x is on
 let prevL = null, nextL = null;
 const on = (x) => (nextL && x >= L.finishX ? nextL : prevL && x < L.startX ? prevL : L);
@@ -207,12 +207,24 @@ function doSplash(x, y) { splash.emitter.copyFromFloats(x, y + 0.15, 0); splash.
 // resetMission() on every subsequent restart) so the start-screen click is the one guaranteed
 // user gesture that unlocks audio, rather than racing an arbitrary early keydown/tap against
 // the AudioContext unlocking.
-const engineLoopSound = new Sound('engineLoop', '/audio/engine-loop.mp3', scene, null, { loop: true, autoplay: false, volume: 0.25 });
+// A phone can still be downloading a sound when the ride starts, and a play request made before it is ready is
+// simply lost. So each sound remembers that it is wanted, and starts by itself the moment it has loaded.
+const wanted = new Set();
+const whenReady = (name) => () => { if (wanted.has(name)) (name === 'bgm' ? bgmSound : engineLoopSound).play(); };
+const startSound = (sound, again = true) => { wanted.add(sound.name); if (!sound.isReady() || (sound.isPlaying && !again)) return; sound.stop(); sound.play(); };
+// iPhones treat a web page's sound like a ringtone and mute it with the side switch, unless it says it is playback
+try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch { /* older browser */ }
+// a call, a lock or another app can pause all sound; wake it when the player is back
+const wakeSound = () => { const c = Engine.audioEngine?.audioContext; if (c && wanted.size && c.state !== 'running' && !document.hidden) c.resume().catch(() => {}); };
+for (const e of ['touchend', 'pointerup', 'keydown']) window.addEventListener(e, wakeSound, { passive: true });
+document.addEventListener('visibilitychange', wakeSound);
+const engineLoopSound = new Sound('engineLoop', '/audio/engine-loop.mp3', scene, whenReady('engineLoop'), { loop: true, autoplay: false, volume: 0.25 });
 // per-leg mix: each leg points `src` at its own pre-cut clip (falling back to the original
 // shared file if a leg omits it); offset/length are optional — omit them to just loop the
 // clip's own full length — while playbackRate and volume give extra character on top
 const bgmConf = { src: '/audio/bgm.mp3', rate: 1.0, volume: 0.3, ...CURRENT_LEG.bgm };
-const bgmSound = new Sound('bgm', bgmConf.src, scene, null, {
+if (MOBILE) bgmConf.src = bgmConf.src.replace('bgm-full.mp3', 'bgm-full-phone.mp3');      // same music at half the download
+const bgmSound = new Sound('bgm', bgmConf.src, scene, whenReady('bgm'), {
   loop: true, autoplay: false, volume: bgmConf.volume,
   offset: bgmConf.offset, length: bgmConf.length, playbackRate: bgmConf.rate,
 });
@@ -294,6 +306,7 @@ const trials = TRIALS ? createTrials(live, bike, {
     bike.v = 0; bike.vx = 0; bike.vy = 0;
   },
 }) : null;
+if (CURRENT_LEG.hop && !K2K) trials.mode.hop = CURRENT_LEG.hop;
 const rig = TRIALS ? createRiderRig(riderMesh, scene) : null;
 const bodyPoints = TRIALS ? sampleShape(bodyMesh, 0.15) : null;
 const partPoints = TRIALS ? sampleShape(chassis, 0.21) : null;
@@ -578,8 +591,7 @@ function resetMission() {
   showTitle(CURRENT_LEG.name, CURRENT_LEG.subtitle);
   // (re)start the engine loop + music from the top so each attempt tracks its own timing
   Engine.audioEngine?.unlock();
-  engineLoopSound.stop(); engineLoopSound.play();
-  bgmSound.stop(); bgmSound.play();
+  startSound(engineLoopSound); startSound(bgmSound);
 }
 // initial resetMission() is deferred until after the camera/loop state is declared (see below)
 
@@ -867,7 +879,7 @@ function startK2K() {
   jumpPrompt.textContent = MOBILE ? '▲ JUMP ▲' : '▲ SPACE ▲';
   kui.show(true); lightK2K();
   Engine.audioEngine?.unlock();
-  engineLoopSound.stop(); engineLoopSound.play(); if (!bgmSound.isPlaying) bgmSound.play();   // the music carries on through every restart
+  startSound(engineLoopSound); startSound(bgmSound, false);   // the music carries on through every restart
 }
 function endK2K(won, late = false) {
   const isBest = K.km > K.best; if (isBest) store.set('nx_tailbone_best', K.km.toFixed(1));
@@ -1036,6 +1048,7 @@ function frame(dt) {
   }
   let nearGap = false;
   if (!K2K) for (const gp of L.waterZones) if (gp.type === 'gap' && bike.x > gp.x0 - (TRIALS ? TUNE.EARLY : 9) && bike.x < gp.x0 + 1 && bike.grounded) nearGap = true;
+  if (!K2K && bike.grounded && !bike.dead) for (const o of L.obstacles) { const d = o.x - bike.x; if (d > 2 && d < bike.v * 0.5) nearGap = true; }
   if (K2K && racing && K.taught < 4) {            // the first few hazards of a first ride say when
     const h = nextHazard(bike.x), d = h ? h.x - bike.x : 99;
     nearGap = bike.grounded && !bike.dead && d > 2 && d < bike.v * (h.gap ? 0.5 : 0.48) && h.kind !== 'breaker';

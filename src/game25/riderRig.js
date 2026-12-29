@@ -3,8 +3,8 @@
 import { Skeleton, Bone, Matrix, VertexBuffer } from '@babylonjs/core';
 import { ss } from './geo.js';
 
-const GRIP = [0.21, 1.10], HIP = [-0.22, 0.97], NECK = [-0.01, 1.44];
-const SIT = -0.035;          // he was modelled hovering above the saddle; this seats him
+const GRIP = [0.21, 1.10], HIP = [-0.29, 0.89], NECK = [-0.09, 1.36];
+const SIT = -0.006;          // settled into the foam
 const REST = { x: 0, y: SIT, lean: 0, head: 0 };
 
 export function createRiderRig(mesh, scene) {
@@ -13,9 +13,9 @@ export function createRiderRig(mesh, scene) {
   for (let i = 0; i < n; i++) {
     const x = p[i * 3], y = p[i * 3 + 1];
     ix.set([0, 1, 2, 3], i * 4);
-    const hand = 1 - ss(Math.hypot(x - GRIP[0], y - GRIP[1]), 0.07, 0.42), foot = 1 - ss(y, 0.52, 0.98);
+    const hand = 1 - ss(Math.hypot(x - GRIP[0], y - GRIP[1]), 0.10, 0.42), foot = 1 - ss(y, 0.50, 0.90);
     const hold = Math.max(hand, foot), free = 1 - hold;
-    const head = ss(y + x * 0.5, 1.40, 1.50), torso = ss(y, 0.95, 1.3);
+    const head = ss(y + x * 0.5, 1.29, 1.39), torso = ss(y, 0.90, 1.22);
     wt.set([hold, free * (1 - head) * (1 - torso), free * (1 - head) * torso, free * head], i * 4);
   }
   mesh.setVerticesData(VertexBuffer.MatricesIndicesKind, ix); mesh.setVerticesData(VertexBuffer.MatricesWeightsKind, wt);
@@ -36,9 +36,10 @@ export function createRiderRig(mesh, scene) {
       hit *= Math.exp(-dt * 7);
       let t;
       if (s.air) {
-        // stand on the pegs; weight goes back on the way up and forward on the way down
+        // light on the pegs, not stood up: knees bent, hips back, chest low over the tank, eyes on the landing.
+        // Weight goes back a little on the way up and forward on the way down
         const up = Math.max(-1, Math.min(1, s.pitch * 2));
-        t = { x: -0.07 - up * 0.05, y: 0.13, lean: 0.02 + up * 0.08, head: -s.pitch * 0.5 };
+        t = { x: -0.04 - up * 0.04, y: 0.085, lean: -0.16 + up * 0.10, head: 0.10 - s.pitch * 0.5 };
       } else {
         const climb = Math.max(0, s.slope);
         t = { x: climb * 0.35 - s.brake * 0.05, y: SIT + s.rough * 0.05 - s.crouch * 0.09, lean: -climb * 0.9 - s.crouch * 0.22 - s.speed * 0.16 + s.brake * 0.14, head: -s.pitch * 0.35 + s.speed * 0.10 };
