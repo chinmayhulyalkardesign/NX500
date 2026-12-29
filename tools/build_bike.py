@@ -54,7 +54,7 @@ x, y = V[:, 0] - FX, V[:, 1].copy(); V[:, 0], V[:, 1] = x * c - y * s + FX, x * 
 print('levelled by %.2f deg' % np.degrees(-t), 'rear now', round(V[(abs(V[:, 0] - RX) < 0.12) & (abs(V[:, 2]) < 0.08), 1].min(), 3))
 
 RED, GRAPHITE, DARK, STEEL, BRIGHT, GLASS, LAMP, TYRE, RIM = None, .115, .07, .42, .66, .2, .95, .062, .105
-groups = {'body': [], 'chassis': [], 'axles': [], 'wheelF': [], 'wheelR': []}
+groups = {'body': [], 'chassis': [], 'axleF': [], 'axleR': [], 'wheelF': [], 'wheelR': []}
 P = [(f, V[f].reshape(-1, 3).min(0), V[f].reshape(-1, 3).max(0)) for f in PARTS]
 def big_tyre(front): return max((p for p in P if (p[1][0] > 0.3) == front and abs(p[2][0] - p[1][0]) > 0.55 and p[1][1] < 0.06), key=lambda p: len(p[0]))
 hub = {}
@@ -86,8 +86,8 @@ for i, (f, lo, hi) in enumerate(P):
     elif zmax > .28 and lo[1] > 1.15: tone = DARK
     elif i == 61: tone = .085                                                 # saddle
     elif -.2 < mid[0] < .36 and .2 < mid[1] < .66: tone = .29 if n > 700 else .19       # engine: a shade lighter, so its shape reads
-    low = (mid[0] > .45 and mid[1] < .72 and hi[1] < .97 and lo[1] < .6) or i == 64 or i in STANCHIONS or (mid[0] < -.5 and hi[1] < .54 and abs(mid[2]) < .14 and i not in SILENCER)
-    groups['body' if tone is None else 'axles' if low and i not in LEGS else 'chassis'].append((f, tone))          # axles: fork legs, mudguard, brakes, swingarm: they stay down with the wheels
+    low = i not in {1120, 1121, 1130, 1131} and (mid[0] > .45 and mid[1] < .72 and hi[1] < .97 and lo[1] < .6) or i == 64 or i in STANCHIONS or (mid[0] < -.5 and hi[1] < .54 and abs(mid[2]) < .14 and i not in SILENCER)
+    groups['body' if tone is None else ('axleF' if mid[0] > 0 else 'axleR') if low and i not in LEGS else 'chassis'].append((f, tone))          # axles: fork legs, mudguard, brakes, swingarm: they stay down with the wheels
 
 # parts buried so deep that no camera can see them are left out
 def seen(items, cell=.004):
@@ -102,9 +102,10 @@ def seen(items, cell=.004):
             k = np.floor(pts @ r / cell).astype(int) * 4096 + np.floor(pts @ up / cell).astype(int); z = pts @ d; o = np.lexsort((-z, k)); first = np.r_[True, np.diff(k[o]) != 0]; top = z[o][first][np.cumsum(first) - 1]
             vis = own[o][z[o] > top - .002]; hits = np.maximum(hits, np.bincount(vis, minlength=len(items)))
     return hits
-allp = [(k, it) for k in groups for it in groups[k]]; h = seen([it for _, it in allp]); hidden = {id(it) for (k, it), n in zip(allp, h) if n < 30 and it[1] not in (.2, .78) and k in ('chassis', 'axles')}
+arm = V[PARTS[64]].reshape(-1, 3); arm = arm[arm[:, 0] > arm[:, 0].max() - .05]; print('swingarm pivot', np.round((arm.min(0) + arm.max(0)) / 2, 3))
+allp = [(k, it) for k in groups for it in groups[k]]; h = seen([it for _, it in allp]); hidden = {id(it) for (k, it), n in zip(allp, h) if n < 30 and it[1] not in (.2, .78) and k in ('chassis', 'axleF', 'axleR')}
 print(len(hidden), 'hidden parts dropped,', sum(len(it[0]) for _, it in allp if id(it) in hidden), 'triangles')
-for k in ('chassis', 'axles'): groups[k] = [it for it in groups[k] if id(it) not in hidden]
+for k in ('chassis', 'axleF', 'axleR'): groups[k] = [it for it in groups[k] if id(it) not in hidden]
 
 # ---------- the rider ----------
 old = load(sys.argv[2]); rv, rf = weld(*old['rider'])
@@ -175,25 +176,41 @@ def thin(v, f, keep):                                                        # p
     v2, f2 = weld(v[f].reshape(-1, 3), np.arange(len(f) * 3).reshape(-1, 3), 1e-5)
     if len(f2) < 40 or keep >= 1: return v2, f2
     a, b = fast_simplification.simplify(v2.astype(np.float32), f2.astype(np.int32), target_reduction=float(min(.96, 1 - keep)), agg=4); return a.astype(float), b
+# contact shade: how much of the sky each corner of the bike and rider can see, worked out here once
+def skylight(solid, cell=.007):
+    rng = np.random.default_rng(3); T = np.concatenate([v[f] for v, f in solid]); a = np.linalg.norm(np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0]), axis=1) / 2; T = np.repeat(T, np.maximum(1, a / (cell * .6) ** 2).astype(int), 0)
+    u, v = rng.random((2, len(T), 1)); m = u + v > 1; u, v = np.where(m, 1 - u, u), np.where(m, 1 - v, v); pts = T[:, 0] + u * (T[:, 1] - T[:, 0]) + v * (T[:, 2] - T[:, 0]); maps = []
+    for k in range(110):
+        y = -.35 + 1.33 * (k + .5) / 110; t = k * 2.39996; h = np.sqrt(max(0, 1 - y * y)); d = np.array([h * np.cos(t), y, h * np.sin(t)]); r = np.cross([0, 1, 0], d); r /= np.linalg.norm(r); up = np.cross(d, r)
+        grid = np.full((512, 512), -9., np.float32); np.maximum.at(grid, (np.floor(pts @ r / cell).astype(int) + 256, np.floor(pts @ up / cell).astype(int) + 100), pts @ d); maps.append((d, r, up, grid, 1 if y > 0 else .45))
+    def ask(v, f):
+        n = np.zeros_like(v); fn = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]]); [np.add.at(n, f[:, q], fn) for q in range(3)]; n /= np.linalg.norm(n, axis=1, keepdims=True) + 1e-9; s = w = 0
+        for d, r, up, grid, k in maps:
+            c = np.maximum(0, n @ d) * k; p = v + n * .012; z = grid[np.clip(np.floor(p @ r / cell).astype(int) + 256, 0, 511), np.clip(np.floor(p @ up / cell).astype(int) + 100, 0, 511)]; s = s + c * (z < p @ d + .012); w = w + c
+        return s / np.maximum(w, 1e-6)
+    return ask
 out, views, acc, meshes, nodes = b'', [], [], [], []
 def put(data, target, extra):
     global out
     raw = data.tobytes(); out += b'\0' * (-len(out) % 4); views.append(dict(buffer=0, byteOffset=len(out), byteLength=len(raw), target=target)); out += raw; acc.append(dict(extra, bufferView=len(views) - 1)); return len(acc) - 1
-BUDGET = {'body': 13000, 'chassis': 45000, 'axles': 15000, 'wheelF': 8500, 'wheelR': 9500}
+BUDGET = {'body': 13000, 'chassis': 45000, 'axleF': 10000, 'axleR': 5000, 'wheelF': 8500, 'wheelR': 9500}
 def write(name, items, origin=(0, 0, 0)):
+    shade = np.concatenate([.62 + .38 * light(v, f) ** .8 if name[:5] not in ('wheel', 'spinF', 'spinR') else np.ones(len(v)) for v, f, _ in items])
     vs, fs, cs, o = [], [], [], 0
     for v, f, tone in items: vs.append(v - origin); fs.append(f + o); cs.append(np.full(len(v), 0 if tone is None else tone)); o += len(v)
     v, f, col = np.concatenate(vs).astype(np.float32), np.concatenate(fs).astype(np.uint32), np.concatenate(cs)
     at = {'POSITION': put(v, 34962, dict(componentType=5126, count=len(v), type='VEC3', min=v.min(0).tolist(), max=v.max(0).tolist()))}
-    if name not in ('body', 'rider'):
-        rgb = np.stack([col, col * 1.01, col * 1.04, np.ones(len(col))], 1).clip(0, 1); at['COLOR_0'] = put((rgb * 255).round().astype(np.uint8), 34962, dict(componentType=5121, normalized=True, count=len(v), type='VEC4'))
+    if True:                                                                 # red and black panels take their colour from the game; only the shade is written
+        col = shade if name in ('body', 'rider') else col * shade; tint = (1, 1, 1) if name in ('body', 'rider') else (1, 1.01, 1.04)
+        rgb = np.stack([col * tint[0], col * tint[1], col * tint[2], np.ones(len(col))], 1).clip(0, 1); at['COLOR_0'] = put((rgb * 255).round().astype(np.uint8), 34962, dict(componentType=5121, normalized=True, count=len(v), type='VEC4'))
     meshes.append(dict(name=name, primitives=[dict(attributes=at, indices=put(f.ravel(), 34963, dict(componentType=5125, count=f.size, type='SCALAR')))])); nodes.append(dict(name=name, mesh=len(meshes) - 1, translation=list(map(float, origin)))); print(name, len(f), 'triangles')
+light = skylight([(V, f) for k in ('body', 'chassis', 'axleF', 'axleR') for f, _ in groups[k]] + [(rv, rf)] + gloves)
 for name, items in groups.items():
     total = sum(len(f) for f, _ in items); items = [(f, tn) for f, tn in items if np.ptp(V[f].reshape(-1, 3), 0).max() > .012]
     k = lambda n, tn: min(1, max(.1, BUDGET[name] / total * (99 if tn in (.2, .78) or (name in hub and tn == STEEL) else 2 if tn == TYRE else 9 if tn in (.5, BRIGHT) or 900 < n < 940 else 1.6 if n < 1000 else 1 if n < 3000 else .7)))
     done = [(*thin(V, f, k(len(f), tn)), tn) for f, tn in items]; at = (*hub[name][:2], 0) if name in hub else (0, 0, 0)
     if name in hub:                                                          # spokes and discs apart from the hoop, so they can blur at speed
-        edge, r0, r1 = {'wheelF': (.247, .234, .258), 'wheelR': (.209, .196, .219)}[name]; inner = []
+        edge, r0, r1 = {'wheelF': (.247, .234, .2675), 'wheelR': (.209, .196, .2285)}[name]; inner = []
         for q, (v, f, tn) in enumerate(done): r = np.hypot(*(v[f].mean(1) - at)[:, :2].T); out_ = (r > edge) | ((r < .042) & (tn != STEEL)); inner.append((v, f[~out_], tn)); done[q] = (v, f[out_], tn)
         rim = np.concatenate([v[f].reshape(-1, 3) - at for v, f, tn in done if tn == RIM]); q = np.hypot(rim[:, 0], rim[:, 1]); z = rim[(q > r0) & (q < r1), 2]; z0, z1 = z.min() - .001, z.max() + .001; m = 48     # a true round band where they were parted
         a = np.linspace(0, 2 * np.pi, m, endpoint=False); prof = [(r0, z0), (r0, z1), (r1, z1), (r1, z0)]; bv = np.array([[r * np.cos(b), r * np.sin(b), h] for r, h in prof for b in a]) + at; bf = []
