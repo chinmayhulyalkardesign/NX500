@@ -8,6 +8,7 @@ import '@babylonjs/loaders/glTF';
 import { LEG_CREEKS, LEG_PUNE, LEG_GHATS, LEG_VALLEY, LEG_KAAS, LEG_FULL } from './level.js';
 import { buildLevel, buildLevelSteps } from './world.js';
 import { createTrials, TUNE } from './trials.js';
+import { markNearness, createMotionBlur } from './motionBlur.js';
 import { createSpin } from './spin.js';
 import { createDebris, sampleShape } from './debris.js';
 import { createRiderRig } from './riderRig.js';
@@ -67,6 +68,7 @@ const engine = new Engine(canvas, true, { audioEngine: true });
 engine.setHardwareScalingLevel(1 / Math.min(window.devicePixelRatio || 1, MOBILE ? 1.5 : 2));
 const scene = new Scene(engine);
 scene.useRightHandedSystem = true;
+markNearness();
 scene.clearColor = Color4.FromColor3(WORLD_BG, 1);
 scene.fogMode = Scene.FOGMODE_LINEAR;
 scene.fogColor = WORLD_BG.clone();   // distance and tint are set per place, every frame
@@ -74,6 +76,7 @@ scene.fogColor = WORLD_BG.clone();   // distance and tint are set per place, eve
 const camera = new FreeCamera('cam', new Vector3(-180, 3, 10), scene);
 camera.fov = 47 * Math.PI / 180;
 camera.maxZ = 2600;
+const blur = createMotionBlur(scene, camera, MOBILE);
 
 // Light levels are balanced so sunlit ground lands just under pure white: overexposing it is
 // what used to flatten every surface into the same blank sheet.
@@ -548,7 +551,7 @@ let raceState, finishT, countT;
 // rides, because rebuilding them mid-ride would itself be a stutter.
 const pace = { t: 0, n: 0, full: !MOBILE };
 scene.onAfterRenderObservable.add(() => { const d = engine.getDeltaTime(); if (raceState === 'racing' && d < 1000) { pace.t += d; pace.n++; } });
-function easeOff() { if (pace.full && pace.t > 6000 && pace.t / pace.n > 24) { pace.full = false; setShadowQuality(shadows, false); } pace.t = pace.n = 0; }
+function easeOff() { if (pace.t > 6000 && pace.t / pace.n > 24) { if (pace.full) { pace.full = false; setShadowQuality(shadows, false); } else blur.off(); } pace.t = pace.n = 0; }
 function resetMission() {
   easeOff();
   if (K2K) { startK2K(); return; }
@@ -1031,7 +1034,6 @@ function frame(dt) {
   } else {
     splash.emitRate = 0;
   }
-  speedLines.style.opacity = riding && !bike.dead ? String(Math.max(0, Math.min(0.26, (bike.v - 11) / 20)) * slow) : '0';
   let nearGap = false;
   if (!K2K) for (const gp of L.waterZones) if (gp.type === 'gap' && bike.x > gp.x0 - (TRIALS ? TUNE.EARLY : 9) && bike.x < gp.x0 + 1 && bike.grounded) nearGap = true;
   if (K2K && racing && K.taught < 4) {            // the first few hazards of a first ride say when
@@ -1063,7 +1065,7 @@ function frame(dt) {
     throttlePrompt.style.animation = 'none';
   }
   if (K2K) { headlight.position.set(renderX + 0.9, renderY + 2.6, 0); headlight.direction.set(Math.cos(bike.pitch), Math.sin(bike.pitch) - 0.2, -0.05); }
-  updateCamera(dt);
+  updateCamera(dt); blur.update(dt);
   scene.render();
   keepStill();
 }
@@ -1088,19 +1090,6 @@ function beginRace() {
 startBtn?.addEventListener('click', beginRace, { once: true });
 window.addEventListener('resize', () => engine.resize());
 
-// ---------- speed lines ----------
-const speedLines = document.createElement('div');
-speedLines.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:4;opacity:0;transition:opacity 0.15s linear;';
-const slStyle = document.createElement('style');
-slStyle.textContent = '@keyframes nxstreak{from{transform:translateX(72vw)}to{transform:translateX(-104vw)}}';
-document.head.appendChild(slStyle);
-for (let i = 0; i < 8; i++) {
-  const ln = document.createElement('div');
-  const top = i % 2 === 0 ? (5 + Math.random() * 22) : (74 + Math.random() * 20);
-  ln.style.cssText = `position:absolute;top:${top}%;left:0;width:${14 + Math.random() * 16}%;height:${1 + Math.round(Math.random())}px;background:linear-gradient(90deg,rgba(120,128,140,0.7),rgba(120,128,140,0));animation:nxstreak ${0.4 + Math.random() * 0.4}s linear infinite;animation-delay:${-Math.random()}s;`;
-  speedLines.appendChild(ln);
-}
-document.body.appendChild(speedLines);
 
 window.__nx = {
   scene, camera, engine, bike, input, get L() { return L; }, k: K, advance1: () => advanceStage(), on, get road() { return { roadWater, roadThings }; },

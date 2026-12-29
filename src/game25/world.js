@@ -216,7 +216,7 @@ function* levelSteps(scene, shadows, leg, made, { mobile = false, apron = APRON_
   const CH = 48, chunks = new Map();
   const chunk = (x) => {
     const k = Math.floor((x - X0) / CH);
-    if (!chunks.has(k)) { const c = { land: new Geo(rng), road: new Geo(rng), props: new Geo(rng), lamps: new Geo(rng), wires: new Geo(rng) }; c.props.coarse = mobile; chunks.set(k, c); }
+    if (!chunks.has(k)) { const c = { land: new Geo(rng), road: new Geo(rng), props: new Geo(rng), hazards: new Geo(rng), lamps: new Geo(rng), wires: new Geo(rng) }; c.props.coarse = mobile; chunks.set(k, c); }
     return chunks.get(k);
   };
 
@@ -793,7 +793,7 @@ function* levelSteps(scene, shadows, leg, made, { mobile = false, apron = APRON_
   // ---------- things in the road ----------
   // what Indian highways really leave lying about. Dark against the road, never red.
   for (const o of obstacles) {
-    const g = propsAt(o.x), T = at(o.x).tint, y = profile(o.x), { w, h } = o;
+    const g = o.kind === 'breaker' || o.kind === 'rockfall' ? propsAt(o.x) : chunk(Math.min(X1 - 1, Math.max(X0, o.x))).hazards, T = at(o.x).tint, y = profile(o.x), { w, h } = o;
     const stones = (n, sx, sz, r0) => { for (let i = 0; i < n; i++) { const r = r0 * (0.4 + rng() * 0.8), x = o.x + (rng() - 0.5) * sx, z = (rng() - 0.5) * sz; g.blob(x, profile(x) + r * 0.35, z, r * 1.2, r * 0.8, r, grey(0.24 + rng() * 0.2, T), 0.28); } };
     if (o.kind === 'breaker') {              // the road's own tar, humped: no paint, no sign, only its shape and the missing lines give it away
       const nm = surfAt(o.x), tar = clean && nm === 'wet_tarmac' ? 0.55 : ROAD[nm];
@@ -832,9 +832,9 @@ function* levelSteps(scene, shadows, leg, made, { mobile = false, apron = APRON_
   // ---------- upload ----------
   for (const [k, c] of chunks) {
     yield;
-    const l = c.land.mesh('land' + k, scene, landMat); yield; const r = c.road.mesh('road' + k, scene, landMat), p = c.props.mesh('props' + k, scene, landMat);
-    for (const m of [l, r, p]) if (m) m.receiveShadows = true;
-    if (p) shadows.addShadowCaster(p);
+    const l = c.land.mesh('land' + k, scene, landMat); yield; const r = c.road.mesh('road' + k, scene, landMat), p = c.props.mesh('props' + k, scene, landMat), hz = c.hazards.mesh('hazards' + k, scene, landMat);      // hazards apart, so they can stay sharp
+    for (const m of [l, r, p, hz]) if (m) m.receiveShadows = true;
+    for (const m of [p, hz]) if (m) shadows.addShadowCaster(m);
     c.lamps.mesh('lamps' + k, scene, lampMat); c.wires.mesh('wires' + k, scene, landMat);      // too thin and too high to cast a shadow the eye could find
   }
   chunks.clear();
