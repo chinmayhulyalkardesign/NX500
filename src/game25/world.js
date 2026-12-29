@@ -89,7 +89,7 @@ export function* buildLevelSteps(scene, shadows, leg, opts) {
 }
 
 function* levelSteps(scene, shadows, leg, made, { mobile = false, apron = APRON_FULL, seed = 2025, joinL = false, joinR = false, cities = null, clean = false, last = false } = {}) {
-  const APRON = apron;
+  const APRON = apron, fires = [];
   const L = computeLevel(leg);
   const { startX, finishX, profile, surfNameAt, waterZones, checkpoints, obstacles, patches, marks, biomes } = L;
   const rng = mulberry32(seed);
@@ -470,6 +470,7 @@ function* levelSteps(scene, shadows, leg, made, { mobile = false, apron = APRON_
       }
     },
     huts(x, z, y, T) {
+      if (noise(x * 1.7, z) > 0.46) fires.push({ x: x + 0.6, y: y + 2.75, z, kind: 'hearth' });       // somebody is cooking
       const g = propsAt(x), w = 3 + rng() * 1.6, d = 2.6, h = 1.7, yaw = (rng() - 0.5) * 0.5, c = Math.cos(yaw), s = Math.sin(yaw);
       const P = (lx, ly, lz) => [x + lx * c - lz * s, y + ly, z + lx * s + lz * c];
       g.box(x, y + h / 2 - 0.4, z, w, h + 0.8, d, grey(0.88, T), yaw);
@@ -749,6 +750,23 @@ function* levelSteps(scene, shadows, leg, made, { mobile = false, apron = APRON_
     }
   }
 
+  // ---------- brick kilns ----------
+  // the landmark of the winter plains: a low oval of stacked bricks round one tall tapering chimney
+  {
+    const kr = mulberry32((seed + Math.round(X0) * 13) >>> 0), every = { punjab: 150, city: 260, tamil: 300, chambal: 340 };
+    for (let x = startX + 40 + kr() * 40; x < finishX - 30;) {
+      const gap = every[idAt(x)]; if (!gap) { x += 60; continue; }
+      yield;
+      const z = -56 - kr() * 7, T = at(x).tint, y = land(x, z), H = 12.5 + kr() * 3;
+      if (inChannel(x, z, 9)) { x += 30; continue; }
+      const g = new Geo(kr), body = grey(0.5, T), dark = grey(0.34, T);
+      g.box(x, y + 0.9, z, 15, 3, 7, body, 0, 0.86); g.box(x, y + 2.7, z, 11.5, 0.7, 4.6, dark, 0, 0.92);
+      for (let i = 0; i < 7; i++) g.box(x - 11 + kr() * 22, y + 0.6, z + 5 + kr() * 2.5, 1.6 + kr(), 1.6, 1.1, g.jit(grey(0.58, T), 0.1), (kr() - 0.5) * 0.4);                 // bricks out to dry
+      g.beam([x, y + 2, z], [x, y + H, z], 1.05, 0.55, grey(0.42, T), 9); g.beam([x, y + H - 0.5, z], [x, y + H, z], 0.7, 0.72, dark, 9); g.beam([x, y + H * 0.62, z], [x, y + H * 0.66, z], 0.82, 0.8, dark, 9);
+      const m = g.mesh('kiln', scene, landMat); m.receiveShadows = true; shadows.addShadowCaster(m); fires.push({ x, y: y + H, z, kind: 'kiln' });
+      x += gap * (0.75 + kr() * 0.6);
+    }
+  }
   // ---------- weather ----------
   for (const p of patches) {
     if (p.kind === 'snow') {                 // lying across the road, thin at both ends, with the ruts of whoever went before
@@ -895,6 +913,6 @@ function* levelSteps(scene, shadows, leg, made, { mobile = false, apron = APRON_
   };
   const setActive = (on) => { for (const m of made.m) m.setEnabled(on); };
 
-  return { ...L, checkMarkers, startLamps, lampOnMat, lampOffMat, update, atmosphereAt, setDaylight, setActive, dispose, groundLine: (x) => sample(S, x),
+  return { ...L, fires, checkMarkers, startLamps, lampOnMat, lampOffMat, update, atmosphereAt, setDaylight, setActive, dispose, groundLine: (x) => sample(S, x),
     groundAt: (x, z) => (Math.abs(z) < 3 ? profile(x) : land(x, z)) };
 }

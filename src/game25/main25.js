@@ -14,6 +14,7 @@ import { splitWheel } from './wheels.js';
 import { createSfx } from './sfx.js';
 import { LEG_K2K, STAGES, CITIES, TOTAL_KM, NAME, makeStage, daylightAt, earlyFor, todaySeed, K_HOP, HUMP, gustAt, weatherPace, patchAt, PATCH_CLOCK, rollRock, resetRock, V_ROLL, V_SLOW, vMaxFor, START_BONUS, BANK, timeFor, cityAfter } from './k2k.js';
 import { air } from './air.js';
+import { createSmoke } from './smoke.js';
 import { setShadowQuality } from './softShadows.js';
 import { createClouds } from './layers.js';
 import { createK2KUI } from './k2kui.js';
@@ -124,8 +125,8 @@ let L = buildLevel(scene, shadows, K2K ? stage0 : CURRENT_LEG, K2K ? stageOpts(0
 let prevL = null, nextL = null;
 const on = (x) => (nextL && x >= L.finishX ? nextL : prevL && x < L.startX ? prevL : L);
 const profile = (x) => on(x).profile(x), slopeAt = (x) => on(x).slopeAt(x), surfaceAt = (x) => on(x).surfaceAt(x), waterAt = (x) => on(x).waterAt(x);
-let roadWater = L.waterZones, roadThings = L.obstacles, roadSky = L.patches || [];
-const chain = () => { const all = [prevL, L, nextL].filter(Boolean); roadWater = all.flatMap((l) => l.waterZones); roadThings = all.flatMap((l) => l.obstacles); roadSky = all.flatMap((l) => l.patches || []); };
+let roadWater = L.waterZones, roadThings = L.obstacles, roadSky = L.patches || [], roadFires = L.fires || [];
+const chain = () => { const all = [prevL, L, nextL].filter(Boolean); roadWater = all.flatMap((l) => l.waterZones); roadThings = all.flatMap((l) => l.obstacles); roadSky = all.flatMap((l) => l.patches || []); roadFires = all.flatMap((l) => l.fires || []); };
 const startX = L.startX;
 const live = { profile, surfaceAt, waterAt, get waterZones() { return roadWater; }, get obstacles() { return roadThings; }, get patches() { return roadSky; } };
 
@@ -167,18 +168,8 @@ function dotTex(name) {
   c.fillStyle = g; c.fillRect(0, 0, 64, 64); t.update();
   return t;
 }
-const dust = new ParticleSystem('dust', MOBILE ? 220 : 400, scene);
-dust.particleTexture = dotTex('dustTex');
-dust.emitter = new Vector3(startX, 0, 0);
-dust.minEmitBox = new Vector3(-0.12, 0, -0.12); dust.maxEmitBox = new Vector3(0.12, 0.08, 0.12);
-dust.color1 = new Color4(0.72, 0.74, 0.77, 0.75); dust.color2 = new Color4(0.60, 0.62, 0.66, 0.55);
-dust.colorDead = new Color4(0.78, 0.80, 0.83, 0);
-dust.minSize = 0.18; dust.maxSize = 0.8; dust.minLifeTime = 0.3; dust.maxLifeTime = 0.7;
-dust.emitRate = 0; dust.blendMode = ParticleSystem.BLENDMODE_STANDARD;
-dust.gravity = new Vector3(0, 1.0, 0);
-dust.direction1 = new Vector3(-2.0, 0.5, -0.3); dust.direction2 = new Vector3(-0.6, 1.4, 0.3);
-dust.minEmitPower = 0.5; dust.maxEmitPower = 1.6; dust.updateSpeed = 0.02;
-dust.start();
+const smoke = createSmoke(scene, SUN_DIR, MOBILE);
+let dustRun = 0;                 // metres of loose ground since the last puff
 
 const splash = new ParticleSystem('splash', MOBILE ? 320 : 600, scene);
 splash.particleTexture = dotTex('splashTex');
@@ -268,9 +259,9 @@ const trials = TRIALS ? createTrials(live, bike, {
   launch(hopped) { if (hopped) sfx.hop(); },
   land(impact, air) {
     susp.v -= Math.min(3.4, impact * 0.42); rig.impact(Math.min(1.2, impact / 7));
-    if (air > 0.32) { sfx.land(impact); dust.manualEmitCount = Math.round(18 + impact * 7); }
+    if (air > 0.32) { sfx.land(impact); smoke.kick(bike.x, profile(bike.x), Math.min(11, Math.round(4 + impact)), dustTone(), 1 + impact * 0.12); }
   },
-  hump(fast) { sfx.hump(fast); susp.v -= fast ? 2.6 : 1.1; if (fast) { shake = Math.max(shake, 0.12); dust.manualEmitCount = 14; } },
+  hump(fast) { sfx.hump(fast); susp.v -= fast ? 2.6 : 1.1; if (fast) { shake = Math.max(shake, 0.12); smoke.kick(bike.x, profile(bike.x), 4, dustTone()); } },
   slip() { sfx.slip(); },
   crash(reason) {
     if (K2K) K.why = reason;
@@ -283,6 +274,7 @@ const trials = TRIALS ? createTrials(live, bike, {
     const h = place([-0.15, 1.05, 0]);
     Object.assign(thrown, { live: true, p: [h[0], Math.max(h[1], profile(h[0]) + 1.15), 0], v: [vx * 0.9 + 2, 5.2, 0.7], a: Math.min(a, 0.5), w: -5.2 });
     rig.thrown(true); riderMesh.parent = thrownNode; riderMesh.position.set(0.15, -1.05, 0);
+    smoke.burst(bike.x, profile(bike.x), vx);
     sfx.crash(); if (!K2K) showFlash(reason, 900, '#ff2e2e');
     bike.v = 0; bike.vx = 0; bike.vy = 0;
   },
@@ -311,6 +303,9 @@ function trialsRespawn() {
   renderX = bike.x; renderY = bike.y; camFocusY = bike.y; camRoll = 0; camPos.copyFromFloats(bike.x - 0.5, bike.y + 2.9, 11.6);
   sfx.respawn();
 }
+// dust is the colour of what it was a moment ago
+const DUST = { tarmac: 0.7, wet_tarmac: 0.62, gravel: 0.8, broken: 0.72, sand: 0.95, mud: 0.45, wood: 0.75, water: 0.8 };
+const dustTone = () => (K2K && patchAt(roadSky, bike.x)?.kind === 'snow' ? 1 : DUST[L.surfNameAt(bike.x)] ?? 0.75);
 function restoreModel() {
   for (const m of [bodyMesh, wheelF, wheelR, ...frameParts]) m.setEnabled(true);
   thrown.live = false; riderMesh.setEnabled(true); riderMesh.parent = bodyMesh.parent; riderMesh.position.set(0, 0, 0);
@@ -545,7 +540,7 @@ function resetMission() {
   easeOff();
   if (K2K) { startK2K(); return; }
   bike.reset();
-  if (TRIALS) { trials.restart(); restoreModel(); debris.clear(); for (const w of loose) { w.live = false; w.m.setEnabled(false); } crashes = 0; slow = 1; }
+  if (TRIALS) { trials.restart(); restoreModel(); smoke.clear(); debris.clear(); for (const w of loose) { w.live = false; w.m.setEnabled(false); } crashes = 0; slow = 1; }
   prev = null;
   bike.x = startX - APPROACH_D; bike.v = V0;   // spawn far down the track; roll-in decelerates to the line by GO
   lastCP = startX;
@@ -810,7 +805,6 @@ function lightK2K() {
   bikeMats.body.emissiveColor = BIKE_RED.scale(0.34 * n); bikeMats.rider.emissiveColor.set(0.07 * n, 0.07 * n, 0.08 * n);
   headlight.intensity = 6 * Math.max(0, n - 0.25); beam.setEnabled(n > 0.35 && !bike.dead); lens.setEnabled(n > 0.35 && !bike.dead); beam.material.alpha = Math.min(1, (n - 0.35) * 1.6);
   stars.setEnabled(n > 0.5); stars.material.alpha = Math.max(0, (n - 0.5) * 2);
-  dust.color1.set(0.72 * (0.3 + 0.7 * d), 0.74 * (0.3 + 0.7 * d), 0.77 * (0.3 + 0.7 * d), 0.75);
 }
 // the next stage is built in slices of a few milliseconds while you ride this one
 function planNext() {
@@ -847,7 +841,7 @@ function placeK2K(v) {
   Object.assign(K.camY, { y: bike.y, v: 0 }); Object.assign(K.camA, { y: bike.y, v: 0 });
 }
 function startK2K() {
-  easeOff(); goHome(); for (const o of roadThings) if (o.kind === 'rockfall') resetRock(o);
+  easeOff(); goHome(); smoke.clear(); for (const o of roadThings) if (o.kind === 'rockfall') resetRock(o);
   debris.clear(); for (const w of loose) { w.live = false; w.m.setEnabled(false); }
   K.best = store.get('nx_tailbone_best'); const key = `nx_tailbone_tries_${seed}`; K.tries = store.get(key) + 1; store.set(key, K.tries);
   K.taught = K.best > 250 ? 9 : 0; K.seen = null; K.slow = store.get('nx_slow_told'); K.bump = null; K.calm = store.get('nx_calm_told'); K.inSky = null; K.why = ''; K.sky = 0; K.roll = 0; K.wind = 0; K.km = 0; K.on = true; K.still = null; K.won = 0; K.late = 0; K.next = CITIES[1]; K.left = START_BONUS + timeFor(0, CITIES[1].km); ended = finished = resultShown = false;
@@ -1008,14 +1002,15 @@ function frame(dt) {
   L.update(wdt, renderX, K2K ? K.wind : 0);
   if (TRIALS) {
     updateTrialsFx(dt, wdt);
-    dust.updateSpeed = splash.updateSpeed = 0.02 * slow;
+    splash.updateSpeed = 0.02 * slow;
     sfx.ride({ v: bike.v || bike.vx, air: !bike.grounded, surface: L.surfNameAt(bike.x), on: raceState !== 'timeup' && !resultShown && !bike.dead });
   }
   updateAudio(bike.v, bike.grounded, raceState !== 'timeup' && !resultShown);
   const surf = surfaceAt(bike.x);
   const loose = surf.bump > 0.02 || surf.drag > 1 || surf.grip < 0.75 ? 1 : 0.25;
-  dust.emitter.copyFromFloats(bike.x - 0.45, bike.y + 0.12, 0);
-  dust.emitRate = (riding && bike.grounded && bike.v > 4 && !bike.inFord) ? Math.min(220, bike.v * 9 * loose) : 0;
+  // loose ground is thrown up by the back wheel; clean tarmac gives nothing
+  if (riding && bike.grounded && bike.v > 7 && !bike.inFord && loose === 1) { dustRun += bike.v * wdt; if (dustRun > (MOBILE ? 1.3 : 0.7)) { dustRun = 0; smoke.kick(bike.x - 0.75, profile(bike.x - 0.75), 1, dustTone(), 0.55 + bike.v / 40); } }
+  smoke.update(wdt, roadFires, renderX, K2K ? K.wind : 0, K2K ? K.d : 1);
   const wzs = waterAt(bike.x);
   if (riding && wzs && wzs.type === 'ford' && bike.grounded && bike.v > 2) {
     splash.emitter.copyFromFloats(bike.x + 0.35, wzs.waterY + 0.1, 0);
@@ -1097,7 +1092,7 @@ document.body.appendChild(speedLines);
 window.__nx = {
   scene, camera, engine, bike, input, get L() { return L; }, k: K, advance1: () => advanceStage(), on, get road() { return { roadWater, roadThings }; },
   advance: (sec) => { const n = Math.round(sec / PHYS_DT); for (let i = 0; i < n; i++) frame(PHYS_DT); },
-  sky: [flakes], trials, slow: () => slow, stats: () => ({ crashes }),
+  sky: [flakes], smoke, trials, slow: () => slow, stats: () => ({ crashes }),
   state: () => ({ raceState, elapsed, timeLeft, bonusEarned, finished, ended, x: bike.x }),
 };
 
