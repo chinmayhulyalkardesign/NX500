@@ -27,7 +27,7 @@ const ramp = (km, a, b, full = 2600) => a + (b - a) * Math.min(1, km / full);
 export const V_ROLL = 15, V_SLOW = 9, vMaxFor = (km) => ramp(km, 29, 34);      // m/s: hands off, braking, flat out
 // each city resets the pressure: seconds allowed for the stretch to the next one
 export const START_BONUS = 4, BANK = 6;
-export const paceFor = (km) => ramp(km, 20.6, 23.3);
+export const paceFor = (km) => ramp(km, 19.6, 22.1);
 export const timeFor = (kmA, kmB) => (kmB - kmA) * M_PER_KM / paceFor(kmA);
 export const cityAfter = (km) => CITIES.find((c) => c.km > km + 0.01) || CITIES[CITIES.length - 1];
 // 24 hours from 06:00 to 06:00
@@ -60,7 +60,21 @@ export function rollRock(o, bike, dt) {
   if (o.z < ROCK_Z1) { const k = o.z > 4 ? Math.max(0.15, 1 - (o.z - 4) / 5.5) : 1; o.z = Math.min(ROCK_Z1, o.z + o.vz * k * dt); o.spin += o.vz * k * dt / 0.42; }
   return false;
 }
-export const resetRock = (o) => { o.vz = 0; o.z = ROCK_Z0; o.spin = 0; };
+export const resetRock = (o) => { o.vz = 0; o.z = o.kind === 'buffalo' ? HERD_Z0 : ROCK_Z0; o.spin = 0; };
+// Two things a jump cannot solve, so that every shape ahead is first a question: jump, stay down, or slow down?
+// A banyan leaning over the road, its hanging roots at helmet height: ride under it. Hop, and it takes the rider's head.
+const BOUGHS = { punjab: 0.14, chambal: 0.08, satpura: 0.3, telangana: 0.1, tamil: 0.26 };
+export const BOUGH_H = 2.15;                   // underside. Seated he is 1.7 m tall: 0.3 m of air is too much
+// A buffalo walking across, too tall to jump. It sets off when the bike is HERD.see away and has the lane to itself
+// from about 1.3 to 2.7 s later. Flat out meets it; rolling, or easing off in time, lets it go by.
+const HERD_RATE = { punjab: 0.18, chambal: 0.2, satpura: 0.1, telangana: 0.18, tamil: 0.2 };
+export const HERD_Z0 = -6, HERD = { see: 64, v: 2.2, lane: 1.5, at: 2.0 };
+const NEWS_KM = 380;                           // neither is met before Punjab
+export function walkHerd(o, bike, dt) {
+  if (!o.vz) { const d = o.x - bike.x; if (d <= 0 || d > HERD.see) return false; o.vz = HERD.v; o.z = -HERD.v * HERD.at; return true; }
+  if (o.z < 9) { o.z = Math.min(9, o.z + o.vz * dt); o.spin += o.vz * dt; }
+  return false;
+}
 // Weather: stretches with nothing to dodge, where the only mistake is to jump. The bike slows by itself.
 // In wind a jump is caught by the gust; on snow the wheels go from under you when you land.
 // km: roughly where on the route it is found. Winter: snow on the climb to Banihal, wind off the plains, wind
@@ -96,7 +110,7 @@ export function makeStage(i, seed, x0 = -180, y0 = 0) {
     }
     if (rng() < 0.25) surf = SURF[st.biome][rng() < 0.6 ? 0 : 1];
     // open road: long at first, shrinking. Hills stay gentle enough to keep the wheels down flat out.
-    const rest = Math.round((15 + rng() * 38) * (1 - 0.4 * hard)) + 6;
+    const rest = Math.round((15 + rng() * 38) * (1 - 0.5 * hard)) + 6;
     if (rng() < 0.5) {
       const L = Math.max(36, rest), k = Math.min(4.5, L * L * 0.0011) * (0.6 + rng() * 0.4), up = y > 9 ? false : y < -9 ? true : rng() < 0.5;
       add(up ? { type: 'climb', len: L, rise: k } : { type: 'descent', len: L, drop: k }); add({ type: 'flat', len: 8 });
@@ -111,6 +125,12 @@ export function makeStage(i, seed, x0 = -180, y0 = 0) {
     if (ROCKS[st.biome] && km > 45 && len > 60 && (st.biome === 'satpura' || steep(px + 8)) && rng() < ROCKS[st.biome]) {
       add({ type: 'flat', len: 8 }); add({ type: 'obstacle', kind: 'rockfall', w: 0.9, h: 0.62, jit: -0.1 + rng() * 0.22 }); add({ type: 'flat', len: 26 }); sinceKick++; continue;
     }
+    // these come on top of the usual hazards, not instead of them: something to jump follows soon after
+    if (km > NEWS_KM && len < total - 190) {
+      const pick = rng(), b = BOUGHS[st.biome] || 0, h = HERD_RATE[st.biome] || 0;
+      if (pick < b) { add({ type: 'flat', len: Math.round(0.34 * vMaxFor(km)) }); add({ type: 'obstacle', kind: 'bough', w: 2.6, h: BOUGH_H }); add({ type: 'flat', len: Math.round(24 - 5 * hard) }); }
+      else if (pick < b + h) { add({ type: 'flat', len: 30 }); add({ type: 'obstacle', kind: 'buffalo', w: 1.1, h: 1.45 }); add({ type: 'flat', len: Math.round(26 - 6 * hard) }); }
+    }
     const thing = () => {
       const kind = FOUND[st.biome][Math.floor(rng() * FOUND[st.biome].length)], [w0, w1, h0, h1] = SIZE[kind], big = 0.25 + 0.75 * hard;
       add({ type: 'obstacle', kind, w: w0 + (w1 - w0) * rng() * big, h: h0 + (h1 - h0) * rng() * big });
@@ -122,7 +142,7 @@ export function makeStage(i, seed, x0 = -180, y0 = 0) {
     // Early on there is always time to land, look and tap again; by the south you have to ease off first.
     const vm = vMaxFor(km), slack = 0.40 - 0.46 * Math.min(1, Math.max(0, (km - 400) / 900));
     const room = (afterGap) => Math.max(afterGap ? 26 : 19, Math.round((afterGap ? 0.9 * vm - 2 : 0.54 * vm) + slack * vm + rng() * 5));
-    let n = 1; if (km > 330 && rng() < 0.28 + 0.4 * hard) n++; if (n === 2 && rng() < 0.3 * hard) n++;
+    let n = 1; if (km > 330 && rng() < 0.4 + 0.36 * hard) n++; if (n === 2 && rng() < 0.3 * hard) n++;
     while (n--) { const g = rng() >= 0.72; if (g) gap(); else thing(); const last = segs[segs.length - 1]; add({ type: 'flat', len: Math.max(12, room(g) - (g ? last.len : 0) - (n ? 0 : 12)) }); }
   }
   surf = SURF[st.biome][0];

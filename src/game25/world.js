@@ -793,7 +793,7 @@ function* levelSteps(scene, shadows, leg, made, { mobile = false, apron = APRON_
   // ---------- things in the road ----------
   // what Indian highways really leave lying about. Dark against the road, never red.
   for (const o of obstacles) {
-    const g = o.kind === 'breaker' || o.kind === 'rockfall' ? propsAt(o.x) : chunk(Math.min(X1 - 1, Math.max(X0, o.x))).hazards, T = at(o.x).tint, y = profile(o.x), { w, h } = o;
+    const g = o.kind === 'breaker' || o.kind === 'rockfall' || o.kind === 'buffalo' ? propsAt(o.x) : chunk(Math.min(X1 - 1, Math.max(X0, o.x))).hazards, T = at(o.x).tint, y = profile(o.x), { w, h } = o;
     const stones = (n, sx, sz, r0) => { for (let i = 0; i < n; i++) { const r = r0 * (0.4 + rng() * 0.8), x = o.x + (rng() - 0.5) * sx, z = (rng() - 0.5) * sz; g.blob(x, profile(x) + r * 0.35, z, r * 1.2, r * 0.8, r, grey(0.24 + rng() * 0.2, T), 0.28); } };
     if (o.kind === 'breaker') {              // the road's own tar, humped: no paint, no sign, only its shape and the missing lines give it away
       const nm = surfAt(o.x), tar = clean && nm === 'wet_tarmac' ? 0.55 : ROAD[nm];
@@ -806,6 +806,22 @@ function* levelSteps(scene, shadows, leg, made, { mobile = false, apron = APRON_
       o.mesh = rg.mesh('rock', scene, landMat); o.bits = kid.map((c, i) => ({ m: c.mesh('chip', scene, landMat), dx: (rng() - 0.5) * 2.2, dz: 1.2 + i * 0.7, ph: rng() * 6 }));
       for (const m of [o.mesh, ...o.bits.map((b) => b.m)]) { m.unfreezeWorldMatrix(); m.doNotSyncBoundingInfo = false; m.position.set(o.x, land(o.x, ROCK_Z0) + 0.3, ROCK_Z0); shadows.addShadowCaster(m); }
       stones(6, 3, 4.5, 0.06);
+    } else if (o.kind === 'bough') {          // a banyan leaning right across: trunk behind the road, roots hanging to helmet height
+      const lf = at(o.x).leaf * 0.62, wood = grey(0.2, T), b0 = land(o.x + 1.6, -5) - 0.4, u = y + h;
+      g.beam([o.x + 1.9, b0, -5.2], [o.x + 0.9, u + 0.5, -4.2], 0.62, 0.42, wood, 7); g.beam([o.x + 0.9, u + 0.4, -4.2], [o.x, u + 1.0, -1.2], 0.4, 0.28, wood, 6); g.beam([o.x, u + 1.0, -1.2], [o.x - 0.2, u + 0.75, 2.7], 0.28, 0.1, wood, 5);
+      g.beam([o.x + 0.5, b0, -4.9], [o.x + 0.7, u + 0.6, -3.6], 0.16, 0.1, wood, 4); g.beam([o.x + 2.5, b0, -4.6], [o.x + 1.2, u + 0.6, -3.8], 0.14, 0.1, wood, 4);
+      for (let i = 0; i < 11; i++) { const k = i / 10, z = lerp(-5, 2.6, k), r = 1.15 - 0.35 * k + rng() * 0.3; g.blob(o.x + 0.5 - k * 0.6 + (rng() - 0.5) * 1.3, u + 1.55 + rng() * 0.7 - k * 0.35, z, r * 1.15, r * 0.72, r, grey(lf * (0.85 + rng() * 0.3), T), 0.26); }
+      for (let i = 0; i < 17; i++) { const z = -2.6 + rng() * 5.1, x = o.x + (rng() - 0.5) * (w - 0.5), top = u + 1.0, end = u + rng() * rng() * 0.55; g.beam([x, top, z], [x + (rng() - 0.5) * 0.12, end, z], 0.05, 0.026, grey(0.13, T), 3); }
+    } else if (o.kind === 'buffalo') {        // walks across from the verge
+      const part = (name, fn) => { const pg = new Geo(rng); fn(pg); const m = pg.mesh('hazard' + name, scene, landMat); m.unfreezeWorldMatrix(); m.doNotSyncBoundingInfo = false; shadows.addShadowCaster(m); return m; }, hide = grey(0.115, T), dark = grey(0.085, T);
+      o.mesh = part('Herd', (q) => {
+        q.blob(0, 1.0, -0.08, 0.43, 0.44, 0.92, hide, 0.06); q.blob(0, 1.22, 0.42, 0.30, 0.26, 0.36, hide, 0.08); q.blob(0, 1.08, -0.66, 0.33, 0.33, 0.32, hide, 0.08);
+        q.beam([0, 1.16, 0.62], [0, 1.12, 1.06], 0.25, 0.17, hide, 6); q.beam([0, 1.18, 1.0], [0, 0.90, 1.42], 0.17, 0.105, dark, 6);
+        for (const s of [-1, 1]) { q.beam([s * 0.1, 1.26, 1.03], [s * 0.36, 1.27, 0.90], 0.055, 0.045, grey(0.42, T), 4); q.beam([s * 0.36, 1.27, 0.90], [s * 0.42, 1.40, 0.70], 0.045, 0.012, grey(0.5, T), 4); q.beam([s * 0.13, 1.16, 1.0], [s * 0.34, 1.08, 1.0], 0.06, 0.02, dark, 3); }
+        q.beam([0, 1.2, -0.9], [0.05, 0.55, -1.0], 0.03, 0.02, dark, 3);
+      });
+      o.legs = [[-0.2, 0.42], [0.2, 0.42], [-0.21, -0.62], [0.21, -0.62]].map(([lx, lz], i) => { const m = part('Leg', (q) => { q.beam([0, 0, 0], [0, -0.42, 0.02], 0.125, 0.075, hide, 5); q.beam([0, -0.42, 0.02], [0, -0.84, 0], 0.065, 0.07, dark, 5); }); m.parent = o.mesh; m.position.set(lx, 0.84, lz); return { m, ph: [0, Math.PI, Math.PI * 1.25, Math.PI * 0.25][i] }; });
+      o.mesh.position.set(o.x, land(o.x, -6), -6); o.mesh.rotation.y = 0.42;
     } else if (o.kind === 'pothole') {
       const z = (rng() - 0.5) * 0.4, rz = 0.85 + rng() * 0.4;
       splat(g, o.x, z, w * 0.66, rz * 1.32, 0.36, T, 0.026); splat(g, o.x, z, w * 0.5, rz, 0.07, T, 0.034);

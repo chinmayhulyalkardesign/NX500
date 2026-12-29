@@ -1,7 +1,7 @@
 // Ride rules for legs with `rules: 'trials'`: hold the gas, enjoy the road, hop the washouts.
 // The bike levels itself in the air, so the only way to crash is to miss a gap.
 // Pure simulation (no rendering, no sound) so it can be tested by scripted riders.
-import { HUMP, PATCH_IN, patchAt } from './k2k.js';
+import { HUMP, HERD, PATCH_IN, patchAt } from './k2k.js';
 const G = 12;
 export const TUNE = {
   HOP: 3.6,            // m/s added by Space
@@ -27,7 +27,7 @@ export function createTrials(L, bike, on) {
   const mid = (x) => (profile(x + 0.35) - profile(x - 0.35)) / 0.7;
   const nextGap = (x) => L.waterZones.find((w) => w.type === 'gap' && w.x0 > x - 1);
   const blockedBefore = (x, to) => L.obstacles.some((o) => o.x > x - 1 && o.x < to);
-  const hitObstacle = () => L.obstacles.find((o) => (o.kind === 'breaker' || (o.kind === 'rockfall' && Math.abs(o.z) > 0.95) ? false : o.kind === 'pothole' ? Math.abs(o.x - bike.x) < o.w / 2 - 0.05 && bike.y - profile(bike.x) < 0.1 : Math.abs(o.x - bike.x) < o.w / 2 + 0.4 && bike.y - profile(o.x) < o.h - 0.1));
+  const hitObstacle = () => L.obstacles.find((o) => (o.kind === 'breaker' || (o.kind === 'rockfall' && Math.abs(o.z) > 0.95) || (o.kind === 'buffalo' && Math.abs(o.z) > HERD.lane) ? false : o.kind === 'bough' ? !bike.grounded && Math.abs(o.x - bike.x) < o.w / 2 && bike.y - profile(bike.x) > 0.3 : o.kind === 'pothole' ? Math.abs(o.x - bike.x) < o.w / 2 - 0.05 && bike.y - profile(bike.x) < 0.1 : Math.abs(o.x - bike.x) < o.w / 2 + 0.4 && bike.y - profile(o.x) < o.h - 0.1));
 
   // where the current jump comes down, and how long that takes
   function predict() {
@@ -63,7 +63,7 @@ export function createTrials(L, bike, on) {
       jump = false; bike.again = 0;
     } else if (sky && bike.grounded && (jump || bike.again > 0)) { bike.tip = sky.kind; bike.tipT = 0; }
     const surf = surfaceAt(bike.x), wz = waterAt(bike.x);
-    const struck = hitObstacle(); if (struck) { crash('SHATTERED', struck); return; }
+    const struck = hitObstacle(); if (struck) { crash(struck.kind === 'bough' ? 'BRANCH' : struck.kind === 'buffalo' ? 'BUFFALO' : 'SHATTERED', struck); return; }
     if (bike.grounded) {
       if (bike.again > 0) { jump = true; bike.again = 0; }
       const s = mid(bike.x), cosA = 1 / Math.sqrt(1 + s * s), sinA = s * cosA;

@@ -47,7 +47,7 @@ export function createK2KUI({ onAgain, onMenu }) {
   });
 
   // the picture: the frame in which the bike burst, with how far it got
-  const HOW = { 'BLOWN OVER': ['Blown over', 'was blown over'], SLIPPED: ['Slipped on snow', 'slipped on snow'], THROWN: ['Thrown by a speed breaker', 'was thrown by a speed breaker'] };
+  const HOW = { 'BLOWN OVER': ['Blown over', 'was blown over'], SLIPPED: ['Slipped on snow', 'slipped on snow'], BRANCH: ['Jumped into a tree', 'jumped into a tree'], BUFFALO: ['Met a buffalo', 'met a buffalo'], THROWN: ['Thrown by a speed breaker', 'was thrown by a speed breaker'] };
   function poster(still, km, won, late, how) {
     const c = document.createElement('canvas'); c.width = 1080; c.height = 1350;
     const x = c.getContext('2d'), s = Math.max(1080 / still.width, 1350 / still.height), w = still.width * s, h = still.height * s;

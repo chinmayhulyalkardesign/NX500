@@ -13,7 +13,7 @@ import { createSpin } from './spin.js';
 import { createDebris, sampleShape } from './debris.js';
 import { createRiderRig } from './riderRig.js';
 import { createSfx } from './sfx.js';
-import { LEG_K2K, STAGES, CITIES, TOTAL_KM, NAME, makeStage, daylightAt, earlyFor, todaySeed, K_HOP, HUMP, gustAt, weatherPace, patchAt, PATCH_CLOCK, rollRock, resetRock, V_ROLL, V_SLOW, vMaxFor, START_BONUS, BANK, timeFor, cityAfter } from './k2k.js';
+import { LEG_K2K, STAGES, CITIES, TOTAL_KM, NAME, makeStage, daylightAt, earlyFor, todaySeed, K_HOP, HUMP, gustAt, weatherPace, patchAt, PATCH_CLOCK, rollRock, resetRock, walkHerd, V_ROLL, V_SLOW, vMaxFor, START_BONUS, BANK, timeFor, cityAfter } from './k2k.js';
 import { air } from './air.js';
 import { createSmoke } from './smoke.js';
 import { setShadowQuality } from './softShadows.js';
@@ -869,10 +869,10 @@ function placeK2K(v) {
   Object.assign(K.camY, { y: bike.y, v: 0 }); Object.assign(K.camA, { y: bike.y, v: 0 });
 }
 function startK2K() {
-  easeOff(); goHome(); smoke.clear(); for (const o of roadThings) if (o.kind === 'rockfall') resetRock(o);
+  easeOff(); goHome(); smoke.clear(); for (const o of roadThings) if (o.kind === 'rockfall' || o.kind === 'buffalo') resetRock(o);
   debris.clear(); for (const w of loose) { w.live = false; w.m.setEnabled(false); }
   K.best = store.get('nx_tailbone_best'); const key = `nx_tailbone_tries_${seed}`; K.tries = store.get(key) + 1; store.set(key, K.tries);
-  K.taught = K.best > 250 ? 9 : 0; K.seen = null; K.slow = store.get('nx_slow_told'); K.bump = null; K.calm = store.get('nx_calm_told'); K.inSky = null; K.why = ''; K.sky = 0; K.roll = 0; K.wind = 0; K.km = 0; K.on = true; K.still = null; K.won = 0; K.late = 0; K.next = CITIES[1]; K.left = START_BONUS + timeFor(0, CITIES[1].km); ended = finished = resultShown = false;
+  K.taught = K.best > 250 ? 9 : 0; K.seen = null; K.slow = store.get('nx_slow_told'); K.bump = null; K.calm = store.get('nx_calm_told'); K.odd = null; K.told = { bough: store.get('nx_told_bough'), buffalo: store.get('nx_told_buffalo') }; K.inSky = null; K.why = ''; K.sky = 0; K.roll = 0; K.wind = 0; K.km = 0; K.on = true; K.still = null; K.won = 0; K.late = 0; K.next = CITIES[1]; K.left = START_BONUS + timeFor(0, CITIES[1].km); ended = finished = resultShown = false;
   placeK2K(V_ROLL); raceState = 'racing';
   for (const el of [hud.time, hud.speed, hud.state, hud.dist, hintEl]) if (el) el.style.display = 'none';
   bigCount.style.display = 'none'; throttlePrompt.style.opacity = '0'; blackout.style.opacity = '0';
@@ -891,11 +891,19 @@ function keepStill() {
   if (!K2K || K.still || !((bike.dead && deadT >= 0.62) || K.late > 0.5 || K.won)) return;
   const c = document.createElement('canvas'); c.width = canvas.width; c.height = canvas.height; c.getContext('2d').drawImage(canvas, 0, 0); K.still = c;
 }
-const breakerIn = (d) => roadThings.some((o) => o.kind === 'breaker' && o.x > bike.x && o.x < bike.x + d);
+const breakerIn = (d) => roadThings.some((o) => (o.kind === 'breaker' || (o.kind === 'buffalo' && o.vz && o.z < 1.8)) && o.x > bike.x && o.x < bike.x + d);
 // stones on their way down: the slope, the bounce over the parapet, and where they come to rest
 function rollRocks(dt) {
   for (const o of roadThings) {
-    if (o.kind !== 'rockfall' || Math.abs(o.x - bike.x) > 90) continue;
+    if (Math.abs(o.x - bike.x) > 90) continue;
+    if (o.kind === 'buffalo') {
+      if (!bike.dead || o.vz) walkHerd(o, bike, dt);
+      const land = on(o.x), e = Math.min(1, Math.max(0, (Math.abs(o.z) - 2.6) / 1.2)), g0 = land.profile(o.x), g1 = land.groundAt(o.x, Math.sign(o.z) * Math.max(3.4, Math.abs(o.z)));
+      o.mesh.position.set(o.x, g0 + (g1 - g0) * e + 0.02 * Math.abs(Math.sin(o.spin * 3.4)), o.z); const going = o.vz && o.z < 9 ? 1 : 0;
+      for (const l of o.legs) l.m.rotation.x = going * 0.42 * Math.sin(o.spin * 3.4 + l.ph);
+      continue;
+    }
+    if (o.kind !== 'rockfall') continue;
     if (rollRock(o, bike, dt)) sfx.rocks();
     const land = on(o.x), rest = (z) => { const e = Math.min(1, Math.max(0, (Math.abs(z) - 2.4) / 1.4)); return land.profile(o.x) * (1 - e) + land.groundAt(o.x, Math.sign(z) * Math.max(3.3, Math.abs(z))) * e; };
     const moving = o.vz && o.z < 8.9 ? 1 : 0, hop = moving * 1.0 * Math.abs(Math.sin(o.z * Math.PI / 3.3)) * Math.max(0, 1 - Math.max(0, o.z - 3) / 6);
@@ -1051,7 +1059,7 @@ function frame(dt) {
   if (!K2K && bike.grounded && !bike.dead) for (const o of L.obstacles) { const d = o.x - bike.x; if (d > 2 && d < bike.v * 0.5) nearGap = true; }
   if (K2K && racing && K.taught < 4) {            // the first few hazards of a first ride say when
     const h = nextHazard(bike.x), d = h ? h.x - bike.x : 99;
-    nearGap = bike.grounded && !bike.dead && d > 2 && d < bike.v * (h.gap ? 0.5 : 0.48) && h.kind !== 'breaker';
+    nearGap = bike.grounded && !bike.dead && d > 2 && d < bike.v * (h.gap ? 0.5 : 0.48) && !['breaker', 'bough', 'buffalo'].includes(h.kind);
   }
   let calm = false;
   if (K2K && racing) {                            // the first few times, say what the weather wants
@@ -1061,8 +1069,13 @@ function frame(dt) {
   }
   if (K2K && racing) {                            // the first few speed breakers say slow down
     const slowDown = K.slow < 3 && K.bump && bike.v > HUMP.v && !bike.dead && K.bump - bike.x < bike.v * 1.35;
-    if (slowDown || calm) nearGap = true;
-    jumpPrompt.textContent = calm ? "DON'T JUMP" : slowDown ? (MOBILE ? '▼ LET GO OF GAS ▼' : '▼ S TO SLOW ▼') : MOBILE ? '▲ JUMP ▲' : '▲ SPACE ▲';
+    // and the first few banyans and buffaloes
+    const odd = roadThings.find((o) => (o.kind === 'bough' || o.kind === 'buffalo') && o.x > bike.x - 1 && o.x < bike.x + bike.v * 1.7);
+    if (K.odd && odd !== K.odd && !bike.dead) { const k = K.odd.kind; K.told[k]++; store.set('nx_told_' + k, K.told[k]); }
+    K.odd = odd || null;
+    const duck = odd?.kind === 'bough' && K.told.bough < 3 && !bike.dead, wait = odd?.kind === 'buffalo' && K.told.buffalo < 3 && odd.z < 1.6 && bike.v > V_ROLL + 1 && !bike.dead;
+    if (slowDown || calm || duck || wait) nearGap = true;
+    jumpPrompt.textContent = calm || duck ? "DON'T JUMP" : slowDown || wait ? (MOBILE ? '▼ LET GO OF GAS ▼' : '▼ S TO SLOW ▼') : MOBILE ? '▲ JUMP ▲' : '▲ SPACE ▲';
   }
   jumpPrompt.style.opacity = (racing && nearGap) ? '1' : '0';
   // pulsating "W" throttle prompt: flashes through the whole post-GO creep until the player takes off
