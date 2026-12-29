@@ -7,6 +7,7 @@ import {
   Color3, Vector3, MeshBuilder, StandardMaterial, TransformNode, DynamicTexture, Texture,
 } from '@babylonjs/core';
 import { ROCK_Z0 } from './k2k.js';
+import { buildLayers } from './layers.js';
 import { ORDER, reliefAt, buttress, ledges, roadRelief } from './displace.js';
 import { computeLevel } from './level.js';
 import { Geo, mulberry32, noise, fbm, ss, lerp, clamp01 } from './geo.js';
@@ -203,7 +204,7 @@ function* levelSteps(scene, shadows, leg, made, { mobile = false, apron = APRON_
     far += relief(x, z);
     let y = lerp(under(x), far, z < 0 ? ss(az, 3.3, 8) : ss(az, 3.2, 6.5));
     for (const w of waterZones) {
-      const d = Math.abs(x - w.mid - meander(w, z)) - w.half - az * 0.05;
+      const d = Math.abs(x - w.mid - meander(w, z)) - w.half - az * 0.05 + ((noise(x * 0.16, z * 0.13 + 60) - 0.5) * 5 + (noise(x * 0.42, z * 0.35 + 9) - 0.5) * 1.6) * ss(az, 5, 14);      // river banks bitten into by floods
       if (d > w.soft) continue;
       y = lerp(y, Math.min(y, riverY(w, z) - 0.8), (1 - ss(d, -1.5, w.soft)) * ss(az, 3, 5));
     }
@@ -249,7 +250,8 @@ function* levelSteps(scene, shadows, leg, made, { mobile = false, apron = APRON_
           const face = (a, b, c) => {
             const e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], e2 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
             const nx = e1[1] * e2[2] - e1[2] * e2[1], ny = e1[2] * e2[0] - e1[0] * e2[2], nz = e1[0] * e2[1] - e1[1] * e2[0];
-            const steep = 1 - Math.abs(ny) / (Math.hypot(nx, ny, nz) || 1);
+            const tall = Math.max(a[1], b[1], c[1]) - Math.min(a[1], b[1], c[1]), wide = Math.max(Math.abs(e1[2]), Math.abs(e2[2]), Math.abs(e1[0]), Math.abs(e2[0])) || 1;
+            const steep = Math.max(1 - Math.abs(ny) / (Math.hypot(nx, ny, nz) || 1), tall > 4 ? tall / wide * 0.62 : 0);
             let v = lerp(B.ground, B.rock, ss(steep, 0.16, 0.5));              // steep faces show rock
             v *= 0.955 + 0.09 * noise(a[0] * 0.09, a[2] * 0.12 + 30);
             v *= 1 + 0.16 * Math.max(-1, Math.min(0.6, (a[3] || 0) * 1.6));      // light gathers on crests and drains from hollows
@@ -281,9 +283,10 @@ function* levelSteps(scene, shadows, leg, made, { mobile = false, apron = APRON_
     for (let i = 0; i < n; i++) g.tri(c, P[i], P[(i + 1) % n], grey(v, tint));
   };
   // hazards and snow sit on an even surface, so they stay easy to read
+  let lastRow = null;
   const calm = (q) => { let k = 1; for (const o of obstacles) { const d = Math.abs(o.x - q); if (d < 6) k = Math.min(k, ss(d, 2.6, 6)); } for (const p of patches) if (p.kind === 'snow') { const d = Math.max(p.x0 - 9 - q, q - p.x1 - 9); if (d < 4) k = Math.min(k, ss(d, 0, 4)); } return k; };
   for (let x = X0; x < X1; x += 0.5) {
-    if ((x - X0) % 16 === 0) yield;
+    if ((x - X0) % 3 === 0) yield;
     const name = surfAt(x + 0.25), next = surfAt(x + 0.75);
     const g = chunk(x).road, T = at(x).tint, b = x + 0.5, ya = profile(x), yb = profile(b);
     if (name === 'wood') {                               // the deck itself is a bridge; this is the gorge floor below it
@@ -304,8 +307,9 @@ function* levelSteps(scene, shadows, leg, made, { mobile = false, apron = APRON_
     const c = grey(v, T);
     {
       const rough = wob > 0, Z = mobile ? [-1, -0.78, -0.46, 0, 0.46, 0.78, 1] : [-1, -0.8, -0.63, -0.46, -0.3, -0.05, 0.05, 0.3, 0.46, 0.63, 0.8, 1];
-      const pt = (q, y, u) => { const z = u * Math.abs(e(q, Math.sign(u) || 1)); return [q, y + roadRelief(q, z, rough) * calm(q), z]; };
-      for (let j = 0; j < Z.length - 1; j++) g.quad(pt(x, ya, Z[j]), pt(b, yb, Z[j]), pt(b, yb, Z[j + 1]), pt(x, ya, Z[j + 1]), c);
+      const row = (q, y) => { const l = Math.abs(e(q, -1)), r = Math.abs(e(q, 1)), k = calm(q); return Z.map((u) => { const z = u * (u < 0 ? l : r); return [q, y + (k ? roadRelief(q, z, rough) * k : 0), z]; }); };
+      const A = lastRow && lastRow.x === x && lastRow.rough === rough ? lastRow.r : row(x, ya), B2 = row(b, yb); lastRow = { x: b, rough, r: B2 };
+      for (let j = 0; j < Z.length - 1; j++) g.quad(A[j], B2[j], B2[j + 1], A[j + 1], c);
     }
     // kerb: the visible thickness of the road
     for (const s of [-1, 1]) g.quad([x, ya, e(x, s)], [b, yb, e(b, s)], [b, yb - 0.5, e(b, s) + s * 0.22], [x, ya - 0.5, e(x, s) + s * 0.22], grey(v * 0.72, T), [x, ya - 0.2, 0]);
@@ -713,6 +717,8 @@ function* levelSteps(scene, shadows, leg, made, { mobile = false, apron = APRON_
     }
     flush();
   }
+
+  yield* buildLayers({ scene, X0, X1, mobile, joinL, joinR, landMat, skyMat, idAt, at, hazeAt, land, profile, ridgeH, ridgeBase, layers: LAYERS, waterZones, seed: seed + Math.round(X0) });
 
   // ---------- drifting cloud banks ----------
   const mists = [];

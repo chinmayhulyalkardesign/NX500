@@ -13,6 +13,7 @@ import { createRiderRig } from './riderRig.js';
 import { splitWheel } from './wheels.js';
 import { createSfx } from './sfx.js';
 import { LEG_K2K, STAGES, CITIES, TOTAL_KM, NAME, makeStage, daylightAt, earlyFor, todaySeed, K_HOP, HUMP, gustAt, weatherPace, patchAt, PATCH_CLOCK, rollRock, resetRock, V_ROLL, V_SLOW, vMaxFor, START_BONUS, BANK, timeFor, cityAfter } from './k2k.js';
+import { createClouds } from './layers.js';
 import { createK2KUI } from './k2kui.js';
 
 // ---------- leg selection ----------
@@ -739,6 +740,8 @@ function updateCamera(dt) {
   camera.fov = fov * Math.PI / 180;
 }
 
+const cloudMat = new StandardMaterial('cloudMat', scene); cloudMat.disableLighting = true; cloudMat.specularColor = Color3.Black(); cloudMat.fogEnabled = false; cloudMat.backFaceCulling = false;
+const moveClouds = createClouds(scene, cloudMat, MOBILE);
 scene.onBeforeRenderObservable.add(() => {
   // move the shadow window in whole steps so shadow edges don't crawl as it travels
   const sx = Math.round((renderX + 6) / 2) * 2, sy = Math.round(L.groundLine(renderX) / 2) * 2;
@@ -750,6 +753,7 @@ scene.onBeforeRenderObservable.add(() => {
     if (engine.getRenderWidth() < engine.getRenderHeight() * 0.85) { a.fogStart *= 0.8; a.fogEnd = Math.min(a.fogEnd, K_APRON + 20); }
   } else { sky.position.set(camera.position.x, camera.position.y + 10, camera.position.z - 640); sky.rotation.y = 0; }
   scene.fogStart = a.fogStart; scene.fogEnd = a.fogEnd; scene.fogColor.copyFromFloats(a.haze[0] * k * 0.98, a.haze[1] * k, a.haze[2] * k * (K2K ? 1.02 : 1));
+  { const c = K2K ? 0.15 + 0.85 * K.d : 1; cloudMat.emissiveColor.set(c, c, c); moveClouds(Math.min(0.05, engine.getDeltaTime() / 1000), camera.position); }
   if (stars) { stars.position.copyFrom(sky.position); stars.position.addInPlace(camera.position.subtract(sky.position).scale(0.02)); stars.rotation.y = sky.rotation.y; }
 });
 
