@@ -121,9 +121,37 @@ bars, pegs = V[(abs(V[:, 2]) > .33) & (abs(V[:, 1] - 1.12) < .05) & (V[:, 0] > 0
 print('bars', np.round(bars, 3), 'peg top', round(pegs[:, 1].max(), 3))
 rv[:, 0] += hand * (bars[0] + .035 - .24); rv[:, 1] += hand * (bars[1] - 1.055) + foot * (pegs[:, 1].max() - .293)
 
-c = rv[rf].mean(1); az = abs(c[:, 2])                                         # the old bike's bar ends, brake reservoir and levers, still in his hands
-rf = rf[~((c[:, 1] < 1.2) & (c[:, 1] > .95) & ((c[:, 0] > .252) | ((az > .397) & (c[:, 0] > .122)) | ((az > .412) & (c[:, 0] > .09)) | ((c[:, 0] > .2) & (c[:, 1] < 1.055)) | ((az < .235) & (c[:, 0] > .2))))]
+rv[:, 2] -= np.sign(rv[:, 2]) * hand * .022                                   # the new grips are a little closer together
+c = rv[rf].mean(1); rf = rf[~((c[:, 0] > .072) & (c[:, 1] > .93) & (c[:, 1] < 1.35) & (abs(c[:, 2]) > .2))]           # his fists were moulded onto the old bars: off they come at the sleeve
 rp = parts(len(rv), rf); rf = np.concatenate([f for f in rp if len(f) > 200])
+
+# new gloves, closed around the real grips
+def loft(rings):                                                             # a skin over a row of rings, closed at both ends
+    rings = np.array(rings); m, n = rings.shape[:2]; v = np.concatenate([rings.reshape(-1, 3), [rings[0].mean(0), rings[-1].mean(0)]]); q = np.arange(n); w = (q + 1) % n; f = []
+    for k in range(m - 1): a, b = k * n, (k + 1) * n; f += [np.c_[a + q, a + w, b + q], np.c_[a + w, b + w, b + q]]
+    f = np.concatenate(f + [np.c_[w, q, np.full(n, m * n)], np.c_[(m - 1) * n + q, (m - 1) * n + w, np.full(n, m * n + 1)]]); T = v[f] - v.mean(0)
+    return v, f if np.einsum('ij,ij->i', T[:, 0], np.cross(T[:, 1], T[:, 2])).sum() > 0 else f[:, ::-1]
+def ring(c, a, b, n=10, p=2.6):                                              # rounded box: half-axes a and b
+    w = np.linspace(0, 2 * np.pi, n, endpoint=False) + np.pi / n; k = lambda t: np.sign(t) * abs(t) ** (2 / p); return np.array(c) + k(np.cos(w))[:, None] * a + k(np.sin(w))[:, None] * b
+gloves = []
+for side, part in ((1, 790), (-1, 789)):
+    g = V[PARTS[part]].reshape(-1, 3); z = abs(g[:, 2]); inner, outer = (g[z < z.min() + .02].min(0) + g[z < z.min() + .02].max(0)) / 2, (g[z > z.max() - .02].min(0) + g[z > z.max() - .02].max(0)) / 2
+    u = (outer - inner) / np.linalg.norm(outer - inner); fw = np.array([1, 0, 0]) - u[0] * u; fw /= np.linalg.norm(fw); up = np.cross(u, fw) * side; up *= np.sign(up[1]); o = inner + (outer - inner) * .52
+    print('grip', side, np.round(inner, 3), np.round(outer, 3))
+    at = lambda a, f, h: o + a * u + f * fw + h * up
+    for a, r, end in ((-.0335, .0112, -118), (-.011, .0118, -128), (.0115, .0114, -124), (.0325, .0100, -112)):       # four fingers, index first: over the top, down the front, curled in underneath
+        rings = []
+        for k, deg in enumerate(np.linspace(128, end, 9)):
+            q = np.radians(deg); d = np.cos(q) * fw + np.sin(q) * up; R_ = .0305 + (.0035 if deg in (128,) else 0); fat = r * (1.12 if k in (2, 5) else .72 if k == 8 else 1)
+            rings.append(ring(at(a, 0, 0) + d * R_, u * fat * .98, d * fat, 8))
+        gloves.append(loft(rings))
+    wrist = np.array([.112, o[1] + .019, side * .322]); sleeve = np.array([.034, 1.142, side * .338]); ax = np.array([0, 0, 1.0])
+    # back of the hand and cuff, one skin from the knuckles to over the sleeve
+    gloves.append(loft([ring(at(-.0005, .012, .034), u * .038, up * .0085 + fw * .002), ring(at(-.0005, -.006, .036), u * .0435, up * .0135), ring(at(-.002, -.030, .029), u * .0445, up * .0195), ring(at(-.004, -.055, .020) * .8 + wrist * .2, u * .041, up * .0225),
+        ring(wrist, ax * .033, np.array([.12, 1, 0]) * .0265), ring(wrist * .72 + sleeve * .28, ax * .040, np.array([.05, 1, 0]) * .034), ring(wrist * .3 + sleeve * .7, ax * .0585, np.array([0, 1, 0]) * .0485), ring(sleeve, ax * .061, np.array([0, 1, 0]) * .0515)]))
+    # palm heel under the back of the hand, and the thumb coming round below the grip
+    gloves.append(loft([ring(at(.004, -.026, -.012), u * .036, up * .010), ring(at(.002, -.036, .006), u * .040, up * .016), ring(at(0, -.052, .014), u * .038, up * .018)]))
+    gloves.append(loft([ring(at(*p), u * r, up * r, 8) for p, r in (((-.030, -.050, .008), .017), ((-.040, -.030, -.010), .0155), ((-.046, -.010, -.027), .0135), ((-.043, .010, -.034), .012), ((-.036, .024, -.031), .0085))]))
 
 # ---------- thin out, and write ----------
 def thin(v, f, keep):                                                        # part by part, so nothing merges or tears
@@ -158,7 +186,7 @@ for name, items in groups.items():
         flip = (nrm * out3).sum(1) < 0; bf[flip] = bf[flip][:, ::-1]; done.append((bv, bf, RIM)); print('band', name, np.round([z0, z1], 3), 'flipped', int(flip.sum()))
         write('spin' + name[-1], [p for p in inner if len(p[1])], at); done = [p for p in done if len(p[1])]
     write(name, done, at)
-write('rider', [(*thin(rv, rf, .8), None)])
+write('rider', [(*thin(rv, rf, .8), None)] + [(v, f, None) for v, f in gloves])
 nodes.append(dict(name='world', children=list(range(len(nodes)))))
 j = dict(asset=dict(version='2.0', generator='build_bike.py'), scene=0, scenes=[dict(nodes=[len(nodes) - 1])], nodes=nodes, meshes=meshes, accessors=acc, bufferViews=views, buffers=[dict(byteLength=len(out))])
 out += b'\0' * (-len(out) % 4); js = json.dumps(j, separators=(',', ':')).encode(); js += b' ' * (-len(js) % 4)
