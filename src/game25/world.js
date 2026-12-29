@@ -216,7 +216,7 @@ function* levelSteps(scene, shadows, leg, made, { mobile = false, apron = APRON_
   const CH = 48, chunks = new Map();
   const chunk = (x) => {
     const k = Math.floor((x - X0) / CH);
-    if (!chunks.has(k)) { const c = { land: new Geo(rng), road: new Geo(rng), props: new Geo(rng), lamps: new Geo(rng) }; c.props.coarse = mobile; chunks.set(k, c); }
+    if (!chunks.has(k)) { const c = { land: new Geo(rng), road: new Geo(rng), props: new Geo(rng), lamps: new Geo(rng), wires: new Geo(rng) }; c.props.coarse = mobile; chunks.set(k, c); }
     return chunks.get(k);
   };
 
@@ -536,7 +536,7 @@ function* levelSteps(scene, shadows, leg, made, { mobile = false, apron = APRON_
     if (i % 26 === 0 && !B.parapet && !B.lamp) {
       const z = -8.6, y = land(x, z), top = y + 6.4, c = grey(0.34, T);
       g.beam([x, y - 1, z], [x, top, z], 0.11, 0.07, c, 6); g.box(x, top - 0.45, z, 0.1, 0.1, 1.7, c); g.box(x, top - 1.05, z, 0.1, 0.1, 1.2, c);
-      if (lastTop && x - lastTop[0] < 30) for (const dz of [-0.75, 0.75]) for (let k = 0; k < 6; k++) { const p = (t) => [lerp(lastTop[0], x, t), lerp(lastTop[1], top, t) - 0.38 - 4 * 0.75 * t * (1 - t), z + dz]; g.beam(p(k / 6), p((k + 1) / 6), 0.014, 0.014, c, 3); }
+      if (lastTop && x - lastTop[0] < 30) for (const dz of [-0.75, 0.75]) for (let k = 0; k < 6; k++) { const p = (t) => [lerp(lastTop[0], x, t), lerp(lastTop[1], top, t) - 0.38 - 4 * 0.75 * t * (1 - t), z + dz]; chunk(x).wires.beam(p(k / 6), p((k + 1) / 6), 0.014, 0.014, c, 3); }
       lastTop = [x, top];
     }
   }
@@ -817,7 +817,7 @@ function* levelSteps(scene, shadows, leg, made, { mobile = false, apron = APRON_
     const l = c.land.mesh('land' + k, scene, landMat); yield; const r = c.road.mesh('road' + k, scene, landMat), p = c.props.mesh('props' + k, scene, landMat);
     for (const m of [l, r, p]) if (m) m.receiveShadows = true;
     if (p) shadows.addShadowCaster(p);
-    c.lamps.mesh('lamps' + k, scene, lampMat);
+    c.lamps.mesh('lamps' + k, scene, lampMat); c.wires.mesh('wires' + k, scene, landMat);      // too thin and too high to cast a shadow the eye could find
   }
   chunks.clear();
 

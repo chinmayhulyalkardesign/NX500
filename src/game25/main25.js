@@ -14,6 +14,7 @@ import { splitWheel } from './wheels.js';
 import { createSfx } from './sfx.js';
 import { LEG_K2K, STAGES, CITIES, TOTAL_KM, NAME, makeStage, daylightAt, earlyFor, todaySeed, K_HOP, HUMP, gustAt, weatherPace, patchAt, PATCH_CLOCK, rollRock, resetRock, V_ROLL, V_SLOW, vMaxFor, START_BONUS, BANK, timeFor, cityAfter } from './k2k.js';
 import { air } from './air.js';
+import { setShadowQuality } from './softShadows.js';
 import { createClouds } from './layers.js';
 import { createK2KUI } from './k2kui.js';
 
@@ -81,8 +82,7 @@ const SUN_DIR = new Vector3(-0.62, -0.72, -0.42).normalize();
 const sun = new DirectionalLight('sun', SUN_DIR, scene);
 sun.intensity = 0.54;
 const shadows = new ShadowGenerator(MOBILE ? 1024 : 2048, sun);
-shadows.usePercentageCloserFiltering = true;
-shadows.filteringQuality = MOBILE ? ShadowGenerator.QUALITY_LOW : ShadowGenerator.QUALITY_HIGH;
+setShadowQuality(shadows, !MOBILE);
 shadows.bias = 0.002;
 shadows.normalBias = 0.03;
 shadows.darkness = 0.05;
@@ -536,7 +536,13 @@ const MEDAL = CURRENT_LEG.medal;   // finish elapsed seconds
 const BEST_KEY = `nx_${CURRENT_LEG.id}${TRIALS ? '_trials' : ''}_best`;   // a different track and rules need their own record
 let started, finished, ended, elapsed, bonusEarned, timeLeft, finalTime, passed, resultShown;
 let raceState, finishT, countT;
+// how smoothly the last ride ran; if it struggled, the next one gets simpler shadows. Only ever changed between
+// rides, because rebuilding them mid-ride would itself be a stutter.
+const pace = { t: 0, n: 0, full: !MOBILE };
+scene.onAfterRenderObservable.add(() => { const d = engine.getDeltaTime(); if (raceState === 'racing' && d < 1000) { pace.t += d; pace.n++; } });
+function easeOff() { if (pace.full && pace.t > 6000 && pace.t / pace.n > 24) { pace.full = false; setShadowQuality(shadows, false); } pace.t = pace.n = 0; }
 function resetMission() {
+  easeOff();
   if (K2K) { startK2K(); return; }
   bike.reset();
   if (TRIALS) { trials.restart(); restoreModel(); debris.clear(); for (const w of loose) { w.live = false; w.m.setEnabled(false); } crashes = 0; slow = 1; }
@@ -841,7 +847,7 @@ function placeK2K(v) {
   Object.assign(K.camY, { y: bike.y, v: 0 }); Object.assign(K.camA, { y: bike.y, v: 0 });
 }
 function startK2K() {
-  goHome(); for (const o of roadThings) if (o.kind === 'rockfall') resetRock(o);
+  easeOff(); goHome(); for (const o of roadThings) if (o.kind === 'rockfall') resetRock(o);
   debris.clear(); for (const w of loose) { w.live = false; w.m.setEnabled(false); }
   K.best = store.get('nx_tailbone_best'); const key = `nx_tailbone_tries_${seed}`; K.tries = store.get(key) + 1; store.set(key, K.tries);
   K.taught = K.best > 250 ? 9 : 0; K.seen = null; K.slow = store.get('nx_slow_told'); K.bump = null; K.calm = store.get('nx_calm_told'); K.inSky = null; K.why = ''; K.sky = 0; K.roll = 0; K.wind = 0; K.km = 0; K.on = true; K.still = null; K.won = 0; K.late = 0; K.next = CITIES[1]; K.left = START_BONUS + timeFor(0, CITIES[1].km); ended = finished = resultShown = false;
