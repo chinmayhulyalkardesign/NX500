@@ -5,6 +5,7 @@ import {
   ParticleSystem, Texture, DynamicTexture, Sound, TransformNode, SpotLight,
 } from '@babylonjs/core';
 import '@babylonjs/loaders/glTF';
+import { inject } from '@vercel/analytics';
 import { LEG_CREEKS, LEG_PUNE, LEG_GHATS, LEG_VALLEY, LEG_KAAS, LEG_FULL } from './level.js';
 import { buildLevel, buildLevelSteps } from './world.js';
 import { createTrials, TUNE } from './trials.js';
@@ -20,6 +21,8 @@ import { createSmoke } from './smoke.js';
 import { setShadowQuality } from './softShadows.js';
 import { createClouds } from './layers.js';
 import { createK2KUI } from './k2kui.js';
+
+inject();   // Vercel Analytics — vanilla JS entry (no React component: this is a plain Vite app, not Next.js)
 
 // ---------- leg selection ----------
 // resolved before any Babylon object is constructed, since the whole scene is built once at
