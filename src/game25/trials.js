@@ -3,6 +3,7 @@
 // Pure simulation (no rendering, no sound) so it can be tested by scripted riders.
 import { HUMP, HERD, PATCH_IN, patchAt } from './k2k.js';
 const G = 12;
+const BIKE_HALF = 0.35;   // rough half-width of bike+rider, for lateral (steer-dodge) clearance checks
 export const TUNE = {
   HOP: 3.6,            // m/s added by Space
   EARLY: 26,           // m before a gap where a press counts: the rider crouches, then springs at the lip
@@ -11,6 +12,8 @@ export const TUNE = {
   HELP: 2,             // misses at one gap before the bike hops it by itself
   RUNUP: 40,           // m before a missed gap where the bike comes back
   RESPAWN_V: 17,
+  SWERVE: 1.1,         // m either side of center the rider can steer — a subtle dodge, not a lane change
+  STEER_EASE: 7,       // how briskly bike.z eases toward the steered target (same idiom as the pitch ease below)
 };
 export const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
@@ -19,7 +22,7 @@ export function createTrials(L, bike, on) {
   const profile = (x) => L.profile(x), surfaceAt = (x) => L.surfaceAt(x), waterAt = (x) => L.waterAt(x);
   const mode = { hop: TUNE.HOP, early: TUNE.EARLY, help: TUNE.HELP, cruise: 0, rate: 1 };   // cruise > 0: the bike heads for this speed by itself
   const misses = new Map();
-  const fresh = () => ({ dead: false, airT: 0, airTotal: 0, landing: null, hopped: false, queued: false, again: 0, thrown: 0, tip: null, tipT: 0 });
+  const fresh = () => ({ dead: false, airT: 0, airTotal: 0, landing: null, hopped: false, queued: false, again: 0, thrown: 0, tip: null, tipT: 0, z: 0 });
   Object.assign(bike, fresh());
 
   const back = (x) => (profile(x) - profile(x - 0.5)) / 0.5;
@@ -27,7 +30,7 @@ export function createTrials(L, bike, on) {
   const mid = (x) => (profile(x + 0.35) - profile(x - 0.35)) / 0.7;
   const nextGap = (x) => L.waterZones.find((w) => w.type === 'gap' && w.x0 > x - 1);
   const blockedBefore = (x, to) => L.obstacles.some((o) => o.x > x - 1 && o.x < to);
-  const hitObstacle = () => L.obstacles.find((o) => (o.kind === 'breaker' || (o.kind === 'rockfall' && Math.abs(o.z) > 0.95) || (o.kind === 'buffalo' && Math.abs(o.z) > HERD.lane) ? false : o.kind === 'bough' ? !bike.grounded && Math.abs(o.x - bike.x) < o.w / 2 && bike.y - profile(bike.x) > 0.3 : o.kind === 'pothole' ? Math.abs(o.x - bike.x) < o.w / 2 - 0.05 && bike.y - profile(bike.x) < 0.1 : Math.abs(o.x - bike.x) < o.w / 2 + 0.4 && bike.y - profile(o.x) < o.h - 0.1));
+  const hitObstacle = () => L.obstacles.find((o) => (o.kind === 'breaker' || (o.kind === 'rockfall' && Math.abs(o.z - bike.z) > 0.95) || (o.kind === 'buffalo' && Math.abs(o.z - bike.z) > HERD.lane) ? false : o.kind === 'bough' ? !bike.grounded && Math.abs(o.x - bike.x) < o.w / 2 && bike.y - profile(bike.x) > 0.3 : o.kind === 'pothole' ? Math.abs(o.x - bike.x) < o.w / 2 - 0.05 && bike.y - profile(bike.x) < 0.1 && Math.abs((o.z || 0) - bike.z) < o.w / 2 + BIKE_HALF : Math.abs(o.x - bike.x) < o.w / 2 + 0.4 && bike.y - profile(o.x) < o.h - 0.1 && Math.abs((o.z || 0) - bike.z) < o.w / 2 + BIKE_HALF));
 
   // where the current jump comes down, and how long that takes
   function predict() {
@@ -54,6 +57,10 @@ export function createTrials(L, bike, on) {
   function step(dt, input, jump) {
     if (bike.dead) return;
     bike.thrown = Math.max(0, bike.thrown - dt);
+    // steer: subtle swerve either side of center, eased toward the target like the pitch below —
+    // a lean, not a teleport. Live in both grounded and airborne states, same as a real dodge.
+    const targetZ = Math.max(-1, Math.min(1, input.steer || 0)) * TUNE.SWERVE;
+    bike.z += (targetZ - bike.z) * Math.min(1, dt * TUNE.STEER_EASE);
     // weather: jumping is the mistake
     const sky = L.patches ? patchAt(L.patches, bike.x) : null;
     if (sky && bike.x < sky.x0 + PATCH_IN) { jump = false; bike.again = 0; }

@@ -484,14 +484,14 @@ function creepBike(dt) {
 
 // render sync: the mesh follows an interpolated position so motion stays smooth
 // regardless of how many fixed physics steps a given render frame consumed.
-function syncModel(x, y, pitch, bump, wheel) {
-  model.position.set(x, y + 0.02, 0);
+function syncModel(x, y, pitch, bump, wheel, z = 0) {
+  model.position.set(x, y + 0.02, z);
   model.rotationQuaternion = Quaternion.RotationYawPitchRoll(0, K2K ? K.roll : 0, pitch);
   if (!bike.dead) spin.update(wheel, bike.grounded ? bike.v : bike.vx, Math.min(0.05, engine.getDeltaTime() / 1000) * slow);
 }
 
 // ---------- input ----------
-const input = { throttle: false, brake: false };
+const input = { throttle: false, brake: false, steer: 0 };
 let jumpRequested = false;
 const KEYMAP = { w: 'throttle', arrowup: 'throttle', s: 'brake', arrowdown: 'brake' };
 window.addEventListener('keydown', (e) => {
@@ -502,6 +502,45 @@ window.addEventListener('keydown', (e) => {
   if (e.key.toLowerCase() === 'l' && ended) goToLegSelect();
 });
 window.addEventListener('keyup', (e) => { const k = KEYMAP[e.key.toLowerCase()]; if (k) input[k] = false; });
+
+// ---------- steering (Numb and Number only): device tilt on mobile, A/D as a keyboard fallback ----------
+// a subtle swerve, not a lane change — see TUNE.SWERVE in trials.js for the actual travel distance.
+let keySteer = 0, tiltSteer = 0;
+if (K2K) {
+  const STEER_KEYS = { a: -1, arrowleft: -1, d: 1, arrowright: 1 };
+  const keyL = new Set(), keyR = new Set();   // track which physical keys are down, so releasing one doesn't cancel the other
+  window.addEventListener('keydown', (e) => {
+    const k = e.key.toLowerCase(), v = STEER_KEYS[k];
+    if (v === -1) keyL.add(k); else if (v === 1) keyR.add(k); else return;
+    keySteer = (keyR.size ? 1 : 0) - (keyL.size ? 1 : 0);
+  });
+  window.addEventListener('keyup', (e) => {
+    const k = e.key.toLowerCase();
+    if (!(k in STEER_KEYS)) return;
+    keyL.delete(k); keyR.delete(k);
+    keySteer = (keyR.size ? 1 : 0) - (keyL.size ? 1 : 0);
+  });
+
+  const TILT_DEADZONE = 2.5, TILT_RANGE = 18;   // degrees: no response inside the deadzone, full steer at the range
+  let tiltZero = null;   // captured from the first reading once enabled — whatever angle the phone is held at becomes "center"
+  const onTilt = (e) => {
+    if (e.gamma == null) return;
+    if (tiltZero === null) tiltZero = e.gamma;
+    const d = e.gamma - tiltZero, mag = Math.max(0, Math.abs(d) - TILT_DEADZONE);
+    tiltSteer = Math.max(-1, Math.min(1, Math.sign(d) * mag / (TILT_RANGE - TILT_DEADZONE)));
+  };
+  const enableTilt = () => { tiltZero = null; window.addEventListener('deviceorientation', onTilt); };
+  // iOS gates deviceorientation entirely behind an explicit, gesture-triggered permission grant — the
+  // listener just sits inert until it's granted, so it's always safe to attach it up front. The
+  // permission call itself still has to fire from the "Ride" tap (the gesture), not on load.
+  window.__requestTiltPermission = () => {
+    if (!MOBILE) return;
+    enableTilt();
+    if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+      DeviceOrientationEvent.requestPermission().catch(() => {});   // Android/desktop: no such gate, nothing to await
+    }
+  };
+}
 
 // ---------- HUD ----------
 const hud = {
@@ -1015,14 +1054,15 @@ function updateK2K(dt, wdt) {
 }
 
 // ---------- loop ----------
-const NO_INPUT = { throttle: false, brake: true };
-const FULL = { throttle: true, brake: false };     // finish outro: auto-ride off
+const NO_INPUT = { throttle: false, brake: true, steer: 0 };
+const FULL = { throttle: true, brake: false, steer: 0 };     // finish outro: auto-ride off
 const PHYS_DT = 1 / 120;
 let acc = 0, prev = null;       // prev: the physics state before the latest step, for smooth drawing between steps
-let renderX = startX - APPROACH_D, renderY = 0;    // interpolated render position (mesh + camera track this)
-const shot = () => ({ x: bike.x, y: bike.y, p: bike.pitch, b: bike.bump, w: bike.wheelAngle });
+let renderX = startX - APPROACH_D, renderY = 0, renderZ = 0;    // interpolated render position (mesh + camera track this)
+const shot = () => ({ x: bike.x, y: bike.y, z: bike.z || 0, p: bike.pitch, b: bike.bump, w: bike.wheelAngle });
 function frame(dt) {
   updateSlow(dt);
+  if (K2K) input.steer = Math.max(-1, Math.min(1, keySteer + tiltSteer));
   const wdt = TRIALS ? dt * slow : dt;              // world time: slow motion slows the clock too
   if (TRIALS && bike.dead) {
     deadT += dt;
@@ -1036,8 +1076,8 @@ function frame(dt) {
   if (raceState === 'rollin' || raceState === 'stage') {
     if (raceState === 'rollin') rollinBike(dt);     // decelerating cinematic roll-in from the far horizon
     else creepBike(dt);                             // post-GO constant creep until the player throttles
-    renderX = bike.x; renderY = bike.y;
-    syncModel(bike.x, bike.y, bike.pitch, 0, bike.wheelAngle);
+    renderX = bike.x; renderY = bike.y; renderZ = bike.z || 0;
+    syncModel(bike.x, bike.y, bike.pitch, 0, bike.wheelAngle, renderZ);
   } else {
     if (!racing) jumpRequested = false;             // no hopping after the end
     const drive = raceState === 'finish' ? FULL : racing ? input : NO_INPUT;
@@ -1052,9 +1092,9 @@ function frame(dt) {
     }
     const cur = shot(), q = prev && Math.abs(cur.x - prev.x) < 3 ? acc / PHYS_DT : 1, o = prev || cur;   // no blending across a respawn
     const mix = (k) => o[k] + (cur[k] - o[k]) * q;
-    const rX = mix('x'), rY = mix('y');
-    renderX = rX; renderY = rY;
-    syncModel(rX, rY, mix('p'), mix('b'), mix('w'));
+    const rX = mix('x'), rY = mix('y'), rZ = mix('z');
+    renderX = rX; renderY = rY; renderZ = rZ;
+    syncModel(rX, rY, mix('p'), mix('b'), mix('w'), rZ);
   }
   L.update(wdt, renderX, K2K ? K.wind : 0);
   if (TRIALS) {
@@ -1124,7 +1164,7 @@ const k2kBtn = document.getElementById('k2kBtn');
 startLoadingEl.style.display = 'none';
 if (!K2K) { startBtn.style.display = 'block'; startBtn.focus({ preventScroll: true }); }
 k2kBtn.disabled = false; document.getElementById('k2kGo').textContent = 'Ride';
-k2kBtn.addEventListener('click', () => beginRace());
+k2kBtn.addEventListener('click', () => { window.__requestTiltPermission?.(); beginRace(); });
 document.getElementById('allRides').addEventListener('click', (e) => { e.preventDefault(); goToLegSelect(); });
 function beginRace() {
   if (startScreen) startScreen.style.display = 'none';
